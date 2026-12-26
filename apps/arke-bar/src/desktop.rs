@@ -1,4 +1,50 @@
 mod panel;
+thread_local! {static PREFS:RefCell<Preferences>=RefCell::new(read_prefs());}
+fn pref_file() -> Option<std::path::PathBuf> {
+    Some(
+        std::path::PathBuf::from(std::env::var_os("LOCALAPPDATA")?)
+            .join("Arke")
+            .join("bar-order.txt"),
+    )
+}
+fn read_prefs() -> Preferences {
+    load_order(pref_file())
+}
+fn load_order(file: Option<std::path::PathBuf>) -> Preferences {
+    let mut p = Preferences::default();
+    if let Some(text) = file.and_then(|path| std::fs::read_to_string(path).ok()) {
+        for line in text.lines().take(512) {
+            let Some((mode, s)) = line.split_once('\t') else {
+                continue;
+            };
+            if matches!(mode, "0" | "1")
+                && Path::new(s).is_absolute()
+                && s.ends_with(".exe")
+                && !p.entries.iter().any(|(a, _)| a == s)
+            {
+                p.entries.push((s.into(), mode == "1"));
+            }
+        }
+    }
+    p
+}
+fn remember(groups: &[Group], toggle: Option<&str>) {
+    let mut next = PREFS.with_borrow(Clone::clone);
+    next.update(groups, toggle);
+    let result = write_order(pref_file(), &next);
+    if result.is_err() {
+        unsafe {
+            MessageBoxW(
+                null_mut(),
+                wide("未能保存固定和排序设置").as_ptr(),
+                wide("Arke Bar").as_ptr(),
+                MB_ICONWARNING,
+            );
+        }
+    }
+    PREFS.set(next);
+}
+
 use windows_sys::Win32::{
     System::SystemInformation::*,
     UI::Input::KeyboardAndMouse::{TME_LEAVE, TRACKMOUSEEVENT, TrackMouseEvent},
@@ -352,7 +398,11 @@ fn refresh() {
                 hwnd: w as usize,
                 width,
                 height: h,
-                groups: regroup(&prev.groups, tasks),
+                groups: {
+                    let mut groups = regroup(&prev.groups, tasks);
+                    PREFS.with_borrow(|p| p.arrange(&mut groups));
+                    groups
+                },
                 active: GetForegroundWindow() as usize,
                 status: status.clone(),
             };
@@ -527,6 +577,34 @@ fn paint(w: HWND, bar: &Bar) {
                 Action::Group(i) => {
                     let g = &bar.groups[i];
                     let active = g.iter().any(|t| t.handle == bar.active);
+                    if g[0].handle == 0 {
+                        let mut pin = null_mut();
+                        windows_sys::Win32::UI::Shell::ExtractIconExW(
+                            wide(&g[0].app).as_ptr(),
+                            0,
+                            &mut pin,
+                            null_mut(),
+                            1,
+                        );
+                        let size = h * 11 / 20;
+                        if !pin.is_null() {
+                            DrawIconEx(
+                                dc,
+                                mid - size / 2,
+                                (h - size) / 2,
+                                pin,
+                                size,
+                                size,
+                                0,
+                                null_mut(),
+                                DI_NORMAL,
+                            );
+                            DestroyIcon(pin);
+                        } else {
+                            icon("\u{e718}", white);
+                        }
+                        continue;
+                    }
                     let target = g[0].handle as HWND;
                     let result = ICONS.with_borrow(|icons| icons.get(&g[0].handle).copied());
                     let result = result.unwrap_or_else(|| {
@@ -691,7 +769,15 @@ fn click(w: HWND, x: i32, bar: &Bar, preview: bool) {
             if bar.groups.is_empty() {
                 return;
             }
-            let items: Vec<_> = bar.groups.iter().flatten().collect();
+            let items: Vec<_> = bar
+                .groups
+                .iter()
+                .flatten()
+                .filter(|t| t.handle != 0)
+                .collect();
+            if items.is_empty() {
+                return;
+            }
             let cols = items
                 .len()
                 .min((bar.width / (bar.height * 4)).clamp(1, 4) as usize);
@@ -726,6 +812,48 @@ fn click(w: HWND, x: i32, bar: &Bar, preview: bool) {
                 &bar.groups[i..=i]
             };
             let tasks: Vec<_> = groups.iter().flatten().collect();
+            let first = tasks[0];
+            if preview && matches!(action, Action::Group(_)) && first.app.ends_with(".exe") {
+                let pinned = PREFS.with_borrow(|p| p.pinned(&first.app));
+                let menu = [
+                    if first.handle == 0 {
+                        "打开应用"
+                    } else {
+                        "窗口预览"
+                    }
+                    .to_owned(),
+                    if pinned {
+                        "取消固定"
+                    } else {
+                        "固定到任务栏"
+                    }
+                    .to_owned(),
+                ];
+                match popup(w, x, &menu) {
+                    Some(0) => {}
+                    Some(1) => {
+                        remember(&bar.groups, Some(&first.app));
+                        refresh();
+                        return;
+                    }
+                    _ => return,
+                }
+            }
+            if tasks.len() == 1 && first.handle == 0 {
+                launch(&first.app);
+                return;
+            }
+            if tasks.iter().any(|t| t.handle == 0) {
+                let labels: Vec<_> = tasks.iter().map(|t| t.title.clone()).collect();
+                if let Some(j) = popup(w, x, &labels) {
+                    if tasks[j].handle == 0 {
+                        launch(&tasks[j].app);
+                    } else {
+                        activate(tasks[j]);
+                    }
+                }
+                return;
+            }
             if tasks.len() == 1 && !preview {
                 unsafe {
                     let target = tasks[0].handle as HWND;
@@ -799,6 +927,7 @@ unsafe extern "system" fn wndproc(w: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> 
                                         reorder(&mut bar.groups, &source, i).then(|| bar.clone())
                                     });
                                     if let Some(after) = changed {
+                                        remember(&after.groups, None);
                                         slide(w, &b, &after);
                                     }
                                     InvalidateRect(w, null(), 0);
@@ -898,4 +1027,43 @@ pub fn run() {
             DestroyWindow(b.hwnd as HWND);
         }
     }
+}
+fn write_order(file: Option<std::path::PathBuf>, next: &Preferences) -> std::io::Result<()> {
+    let path = file.ok_or(std::io::ErrorKind::NotFound)?;
+    std::fs::create_dir_all(path.parent().unwrap())?;
+    let text: String = next
+        .entries
+        .iter()
+        .map(|(s, p)| format!("{}\t{s}\n", *p as u8))
+        .collect();
+    let temp = path.with_extension("tmp");
+    std::fs::write(&temp, text)?;
+    std::fs::rename(temp, path)
+}
+#[cfg(test)]
+#[test]
+fn save_reload_and_replace_order() {
+    let dir = std::env::temp_dir().join(format!(
+        "arke-test-{}-{}",
+        std::process::id(),
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos()
+    ));
+    let file = Some(dir.join("order.txt"));
+    let mut order = Preferences {
+        entries: vec![
+            (r"C:\程序\测试.exe".into(), true),
+            (r"C:\Tools\example.exe".into(), false),
+        ],
+    };
+    write_order(file.clone(), &order).unwrap();
+    assert_eq!(load_order(file.clone()).entries, order.entries);
+    order.entries.reverse();
+    order.entries[0].1 = true;
+    write_order(file.clone(), &order).unwrap();
+    assert_eq!(load_order(file.clone()).entries, order.entries);
+    std::fs::remove_file(file.unwrap()).unwrap();
+    std::fs::remove_dir(dir).unwrap();
 }

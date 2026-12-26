@@ -197,3 +197,90 @@ mod panel_tests {
         assert_eq!(regroup(&groups, tasks)[2][0].app, "a");
     }
 }
+
+pub fn slider_percent(x: i32, left: i32, right: i32) -> u32 {
+    if right <= left {
+        return 0;
+    }
+    (((x.clamp(left, right) - left) * 100 + (right - left) / 2) / (right - left)) as u32
+}
+pub fn physical_value(low: u32, high: u32, percent: u32) -> Option<u32> {
+    if low >= high || percent > 100 {
+        return None;
+    }
+    Some(low + (((high - low) as u64 * percent as u64 + 50) / 100) as u32)
+}
+#[derive(Default, Clone)]
+pub struct Preferences {
+    pub entries: Vec<(String, bool)>,
+}
+impl Preferences {
+    pub fn pinned(&self, path: &str) -> bool {
+        self.entries.iter().any(|(s, p)| *p && s == path)
+    }
+    pub fn arrange(&self, groups: &mut Vec<Group>) {
+        for (app, pin) in &self.entries {
+            if *pin && !groups.iter().any(|g| g[0].app == *app) {
+                groups.push(vec![Task {
+                    handle: 0,
+                    pid: 0,
+                    app: app.clone(),
+                    title: app.rsplit('\\').next().unwrap_or(app).into(),
+                }]);
+            }
+        }
+        groups.sort_by_key(|g| {
+            self.entries
+                .iter()
+                .position(|(s, _)| *s == g[0].app)
+                .unwrap_or(usize::MAX)
+        });
+    }
+    pub fn update(&mut self, groups: &[Group], toggle: Option<&str>) {
+        let mut next = Vec::new();
+        for g in groups {
+            let app = &g[0].app;
+            if !app.ends_with(".exe") {
+                continue;
+            }
+            next.push((app.clone(), self.pinned(app) ^ (toggle == Some(app))));
+        }
+        for (app, pin) in &self.entries {
+            if !next.iter().any(|(s, _)| s == app) && (*pin || next.len() < 256) {
+                next.push((app.clone(), *pin));
+            }
+        }
+        self.entries = next;
+    }
+}
+#[cfg(test)]
+mod preview4 {
+    use super::*;
+    #[test]
+    fn sliders() {
+        assert_eq!(slider_percent(-4, 20, 80), 0);
+        assert_eq!(slider_percent(50, 20, 80), 50);
+        assert_eq!(slider_percent(180, 20, 80), 100);
+        assert_eq!(physical_value(10, 90, 25), Some(30));
+        assert_eq!(physical_value(5, 5, 25), None);
+        assert_eq!(physical_value(0, 100, 101), None);
+    }
+    #[test]
+    fn closed_pin_returns_without_duplicates() {
+        let mut prefs = Preferences {
+            entries: vec![("a.exe".into(), true), ("b.exe".into(), false)],
+        };
+        let mut groups = vec![];
+        prefs.arrange(&mut groups);
+        assert_eq!(groups.len(), 1);
+        assert_eq!(groups[0][0].handle, 0);
+        let mut real = groups[0][0].clone();
+        real.handle = 9;
+        let mut live = regroup(&groups, vec![real]);
+        prefs.arrange(&mut live);
+        assert_eq!(live.len(), 1);
+        assert_eq!(live[0][0].handle, 9);
+        prefs.update(&live, Some("a.exe"));
+        assert!(!prefs.pinned("a.exe"));
+    }
+}

@@ -24,6 +24,7 @@ name = "arke-bar"
 version = "0.1.0"
 dependencies = [
  "arke-anim",
+ "windows",
  "windows-sys",
 ]
 

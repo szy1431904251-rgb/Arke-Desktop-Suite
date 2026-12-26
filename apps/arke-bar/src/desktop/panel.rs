@@ -1,3 +1,4 @@
+mod levels;
 use super::*;
 use arke_anim::Spring;
 use std::time::Instant;
@@ -30,6 +31,9 @@ struct Panel {
     focus: usize,
     status: String,
     busy: bool,
+    audio: Option<(u32, bool)>,
+    light: Option<u32>,
+    drag: Option<(usize, u32)>,
     mica: bool,
 }
 thread_local! {static PANEL:RefCell<Option<Panel>>=const{RefCell::new(None)};}
@@ -146,9 +150,16 @@ pub(super) fn open(
         GetWindowRect(bar.hwnd as HWND, &mut r);
         let u = bar.height;
         let previews = matches!(items[0].1, Command::Window(_));
+        let controls = matches!(items[0].1, Command::Volume(_));
         let rows = (items.len() as i32 + cols - 1) / cols;
         let cw = (if previews { 5 * u } else { 9 * u / cols }).min((bar.width - 24) / cols);
-        let ch = if previews { 4 * u } else { u + 10 };
+        let ch = if previews {
+            4 * u
+        } else if controls {
+            u * 3 / 2
+        } else {
+            u + 10
+        };
         let width = cw * cols + 16;
         let height = rows * ch + u + 12;
         let mut info = MONITORINFO {
@@ -235,9 +246,20 @@ pub(super) fn open(
             last: Instant::now(),
             focus: 0,
             status: title.into(),
-            busy: false,
+            busy: controls,
+            audio: if controls {
+                levels::audio(None, false)
+            } else {
+                None
+            },
+            light: None,
+            drag: None,
             mica,
         }));
+        if controls {
+            levels::screen(w as usize, bar.monitor, None);
+            SetTimer(w, 3, 1500, None);
+        }
         ShowWindow(w, SW_SHOW);
         SetForegroundWindow(w);
         if SetTimer(w, 1, 16, None) == 0 {
@@ -255,52 +277,52 @@ pub(super) fn open(
     }
 }
 
-fn brightness(m: usize, up: bool) -> bool {
-    unsafe {
-        let mut count = 0;
-        // A cloned display can represent multiple panels. Do not guess which one to change.
-        if GetNumberOfPhysicalMonitorsFromHMONITOR(m as HMONITOR, &mut count) == 0 || count != 1 {
-            return false;
-        }
-        let mut physical = PHYSICAL_MONITOR::default();
-        if GetPhysicalMonitorsFromHMONITOR(m as HMONITOR, 1, &mut physical) == 0 {
-            return false;
-        }
-        let h = physical.hPhysicalMonitor;
-        let (mut low, mut cur, mut high) = (0, 0, 0);
-        let changed = GetMonitorBrightness(h, &mut low, &mut cur, &mut high) != 0
-            && brightness_step(low, cur, high, up).is_some_and(|v| SetMonitorBrightness(h, v) != 0);
-        DestroyPhysicalMonitors(1, &physical);
-        changed
-    }
-}
 fn invoke(w: HWND) {
-    let selected = PANEL.with_borrow_mut(|p| {
-        let p = p.as_mut()?;
-        let cmd = p.cards[p.focus].action.clone();
-        if matches!(cmd, Command::Brightness(_)) {
-            if p.busy {
-                return None;
-            }
-            p.busy = true;
-            p.status = "正在调整亮度…".into();
-        }
-        Some((cmd, p.monitor, p.hwnd))
-    });
-    let Some((cmd, m, h)) = selected else {
+    let Some((cmd, light, volume)) = PANEL.with_borrow(|p| {
+        let p = p.as_ref()?;
+        Some((p.cards[p.focus].action.clone(), p.light, p.audio))
+    }) else {
         return;
     };
     match cmd {
-        Command::Volume(code) => unsafe {
-            DefWindowProcW(w, WM_APPCOMMAND, w as usize, code << 16);
-        },
-        Command::Brightness(up) => unsafe {
-            InvalidateRect(w, null(), 0);
-            std::thread::spawn(move || {
-                let ok = brightness(m, up);
-                PostMessageW(h as HWND, DONE, ok as usize, 0);
-            });
-        },
+        Command::Volume(code) => {
+            if let Some((v, _)) = volume {
+                if code == 8 {
+                    let a = levels::audio(None, true);
+                    PANEL.with_borrow_mut(|p| {
+                        if let Some(p) = p {
+                            p.audio = a;
+                        }
+                    });
+                    unsafe {
+                        InvalidateRect(w, null(), 0);
+                    }
+                } else {
+                    levels::set(
+                        w,
+                        0,
+                        if code == 9 {
+                            v.saturating_sub(2)
+                        } else {
+                            (v + 2).min(100)
+                        },
+                    );
+                }
+            } else {
+                close();
+                launch("ms-settings:sound");
+            }
+        }
+        Command::Brightness(up) => {
+            if let Some(v) = light {
+                if let Some(next) = brightness_step(0, v, 100, up) {
+                    levels::set(w, 3, next);
+                }
+            } else {
+                close();
+                launch("ms-settings:display");
+            }
+        }
         Command::Open(s) => {
             close();
             launch(s);
@@ -367,6 +389,10 @@ fn paint_panel(w: HWND) {
                 SetDCBrushColor(dc, if i == p.focus { 0x513820 } else { 0x201713 });
                 RoundRect(dc, r.left, r.top, r.right, r.bottom, 14, 14);
                 if !matches!(card.action, Command::Window(_)) {
+                    if p.cards.len() == 9 && (i == 0 || i == 3) {
+                        levels::draw(dc, p, i, r, font, symbol);
+                        continue;
+                    }
                     let glyphs = if p.cards.len() == 6 {
                         [
                             "\u{e8b7}", "\u{e71d}", "\u{e70b}", "\u{e8ef}", "\u{e713}", "\u{e7e8}",
@@ -464,18 +490,76 @@ unsafe extern "system" fn proc(w: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRE
                 PANEL.with_borrow_mut(|p| {
                     let p = p.as_mut().unwrap();
                     p.busy = false;
-                    p.status = if wp == 1 {
-                        "已调整亮度"
-                    } else {
-                        "无法调节亮度，请打开显示设置"
-                    }
-                    .into();
+                    p.light = (wp <= 100).then_some(wp as u32);
                 });
                 InvalidateRect(w, null(), 0);
             }
-            WM_MOUSEMOVE | WM_LBUTTONUP => {
+            WM_TIMER if wp == 3 => {
+                let a = levels::audio(None, false);
+                let changed = PANEL.with_borrow_mut(|p| {
+                    let Some(p) = p else { return false };
+                    let changed = p.audio != a;
+                    p.audio = a;
+                    changed
+                });
+                if changed {
+                    InvalidateRect(w, null(), 0);
+                }
+            }
+            WM_CAPTURECHANGED => {
+                PANEL.with_borrow_mut(|p| {
+                    if let Some(p) = p {
+                        p.drag = None;
+                    }
+                });
+                InvalidateRect(w, null(), 0);
+            }
+            WM_LBUTTONDOWN | WM_MOUSEMOVE | WM_LBUTTONUP => {
                 let x = lp as i16 as i32;
                 let y = (lp >> 16) as i16 as i32;
+                let dragging = PANEL.with_borrow_mut(|p| {
+                    let p = p.as_mut()?;
+                    if p.cards.len() != 9 {
+                        return None;
+                    }
+                    let i = if let Some((i, _)) = p.drag {
+                        i
+                    } else {
+                        if msg != WM_LBUTTONDOWN {
+                            return None;
+                        }
+                        [0, 3].into_iter().find(|&i| {
+                            let r = p.cards[i].bounds;
+                            let (l, end) = levels::rail(r, p.unit);
+                            let available = if i == 0 {
+                                p.audio.is_some()
+                            } else {
+                                !p.busy && p.light.is_some()
+                            };
+                            available
+                                && x >= l - 6
+                                && x <= end + 6
+                                && y >= r.bottom - p.unit * 2 / 3
+                                && y < r.bottom
+                        })?
+                    };
+                    let (l, end) = levels::rail(p.cards[i].bounds, p.unit);
+                    let val = slider_percent(x, l, end);
+                    p.focus = i;
+                    p.drag = (msg != WM_LBUTTONUP).then_some((i, val));
+                    Some((i, val))
+                });
+                if let Some((i, v)) = dragging {
+                    if msg == WM_LBUTTONDOWN {
+                        SetCapture(w);
+                    }
+                    if msg == WM_LBUTTONUP {
+                        ReleaseCapture();
+                        levels::set(w, i, v);
+                    }
+                    InvalidateRect(w, null(), 0);
+                    return 0;
+                }
                 let hit = PANEL.with_borrow_mut(|p| {
                     let p = p.as_mut()?;
                     let i = p.cards.iter().position(|c| {
