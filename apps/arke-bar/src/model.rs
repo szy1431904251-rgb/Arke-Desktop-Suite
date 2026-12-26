@@ -79,3 +79,73 @@ mod tests {
         assert_eq!(layout(800, 100, 0).len(), 2);
     }
 }
+
+// Preserve aspect ratio inside a thumbnail slot, including portrait windows.
+pub fn fitted(w: i32, h: i32, bw: i32, bh: i32) -> Option<(i32, i32)> {
+    if [w, h, bw, bh].into_iter().min()? <= 0 {
+        return None;
+    }
+    let scale = (bw as f64 / w as f64).min(bh as f64 / h as f64);
+    Some((
+        ((w as f64 * scale).round() as i32).clamp(1, bw),
+        ((h as f64 * scale).round() as i32).clamp(1, bh),
+    ))
+}
+pub fn brightness_step(low: u32, current: u32, high: u32, up: bool) -> Option<u32> {
+    if low >= high || !(low..=high).contains(&current) {
+        return None;
+    }
+    let delta = (high - low).div_ceil(10);
+    Some(if up {
+        current.saturating_add(delta).min(high)
+    } else {
+        current.saturating_sub(delta).max(low)
+    })
+}
+pub fn reorder(groups: &mut Vec<Group>, source: &str, dest: usize) -> bool {
+    let Some(from) = groups.iter().position(|g| g[0].app == source) else {
+        return false;
+    };
+    if dest >= groups.len() || from == dest {
+        return false;
+    }
+    let item = groups.remove(from);
+    groups.insert(dest, item);
+    true
+}
+#[cfg(test)]
+mod panel_tests {
+    use super::*;
+    #[test]
+    fn aspect_ratio() {
+        assert_eq!(fitted(1920, 1080, 160, 160), Some((160, 90)));
+        assert_eq!(fitted(600, 1200, 240, 120), Some((60, 120)));
+        assert_eq!(fitted(0, 1, 50, 50), None);
+    }
+    #[test]
+    fn monitor_limits() {
+        assert_eq!(brightness_step(10, 12, 90, false), Some(10));
+        assert_eq!(brightness_step(10, 89, 90, true), Some(90));
+        assert_eq!(brightness_step(0, 50, 100, true), Some(60));
+        assert_eq!(brightness_step(10, 9, 90, true), None);
+        assert_eq!(brightness_step(0, 0, 0, true), None);
+    }
+    #[test]
+    fn drag_order_survives_refresh() {
+        let tasks: Vec<_> = ["a", "b", "c"]
+            .into_iter()
+            .enumerate()
+            .map(|(handle, s)| Task {
+                handle,
+                pid: 1,
+                app: s.into(),
+                title: s.into(),
+            })
+            .collect();
+        let mut groups = regroup(&[], tasks.clone());
+        assert!(reorder(&mut groups, "a", 2));
+        assert!(!reorder(&mut groups, "gone", 1));
+        assert!(!reorder(&mut groups, "b", 3));
+        assert_eq!(regroup(&groups, tasks)[2][0].app, "a");
+    }
+}

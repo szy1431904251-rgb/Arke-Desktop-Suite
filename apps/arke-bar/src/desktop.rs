@@ -1,3 +1,69 @@
+mod panel;
+use arke_anim::Spring;
+use std::time::Instant;
+struct Slide {
+    owner: usize,
+    start: Instant,
+    spring: Spring,
+    offsets: Vec<(String, i32)>,
+}
+thread_local! {static SLIDE:RefCell<Option<Slide>>=const{RefCell::new(None)};}
+fn slide(w: HWND, before: &Bar, after: &Bar) {
+    let mut offsets = Vec::new();
+    let old = before.buttons();
+    for (left, _, action) in after.buttons() {
+        if let Action::Group(i) = action {
+            let app = &after.groups[i][0].app;
+            if let Some(from) = old.iter().find_map(|(x, _, a)| match *a {
+                Action::Group(j) if &before.groups[j][0].app == app => Some(*x),
+                _ => None,
+            }) {
+                if from != left {
+                    offsets.push((app.clone(), from - left));
+                }
+            }
+        }
+    }
+    if offsets.is_empty() {
+        return;
+    }
+    let mut spring = Spring::snappy(1.);
+    spring.set_target(0.);
+    if unsafe { SetTimer(w, 2, 16, None) } != 0 {
+        SLIDE.set(Some(Slide {
+            owner: w as usize,
+            start: Instant::now(),
+            spring,
+            offsets,
+        }));
+    }
+}
+fn tick(w: HWND) {
+    let active = SLIDE.with_borrow_mut(|slot| {
+        let Some(slide) = slot else {
+            return false;
+        };
+        if slide.owner != w as usize {
+            return false;
+        }
+        let dt = slide.start.elapsed().as_secs_f32();
+        slide.start = Instant::now();
+        if slide.spring.step(dt) {
+            return true;
+        }
+        *slot = None;
+        false
+    });
+    unsafe {
+        if !active {
+            KillTimer(w, 2);
+        }
+        InvalidateRect(w, null(), 0);
+    }
+}
+
+use windows_sys::Win32::UI::Input::KeyboardAndMouse::{ReleaseCapture, SetCapture};
+thread_local! {static DRAG:RefCell<Option<(usize,String,i32)>>=const{RefCell::new(None)};}
 use crate::model::*;
 use std::{
     cell::RefCell,
@@ -192,6 +258,7 @@ fn refresh() {
             next.push(bar);
         }
         for b in old {
+            panel::close();
             DestroyWindow(b.hwnd as HWND);
         }
         if next.is_empty() {
@@ -207,7 +274,11 @@ fn refresh() {
 fn paint(w: HWND, bar: &Bar) {
     unsafe {
         let mut ps = PAINTSTRUCT::default();
-        let dc = BeginPaint(w, &mut ps);
+        let screen = BeginPaint(w, &mut ps);
+        let memory = CreateCompatibleDC(screen);
+        let bitmap = CreateCompatibleBitmap(screen, bar.width, bar.height);
+        let previous = SelectObject(memory, bitmap);
+        let dc = if previous.is_null() { screen } else { memory };
         let h = bar.height;
         let font = CreateFontW(
             -h / 3,
@@ -230,7 +301,21 @@ fn paint(w: HWND, bar: &Bar) {
         let brush = GetStockObject(DC_BRUSH);
         SetDCBrushColor(dc, 0x261e1b);
         FillRect(dc, &ps.rcPaint, brush);
-        for (left, right, action) in bar.buttons() {
+        for (mut left, mut right, action) in bar.buttons() {
+            if let Action::Group(i) = action {
+                let dx = SLIDE
+                    .with_borrow(|slot| {
+                        let slide = slot.as_ref().filter(|s| s.owner == bar.hwnd)?;
+                        let (_, distance) = slide
+                            .offsets
+                            .iter()
+                            .find(|(app, _)| app == &bar.groups[i][0].app)?;
+                        Some((*distance as f32 * slide.spring.value).round() as i32)
+                    })
+                    .unwrap_or(0);
+                left += dx;
+                right += dx;
+            }
             let (label, selected) = match action {
                 Action::Start => ("◆  Arke".into(), true),
                 Action::Controls => ("控制".into(), false),
@@ -290,6 +375,12 @@ fn paint(w: HWND, bar: &Bar) {
         }
         SelectObject(dc, old);
         DeleteObject(font);
+        if dc == memory && !previous.is_null() {
+            BitBlt(screen, 0, 0, bar.width, bar.height, memory, 0, 0, SRCCOPY);
+            SelectObject(memory, previous);
+        }
+        DeleteObject(bitmap);
+        DeleteDC(memory);
         EndPaint(w, &ps);
     }
 }
@@ -354,7 +445,7 @@ fn popup(w: HWND, x: i32, labels: &[String]) -> Option<usize> {
         (choice as usize).checked_sub(1)
     }
 }
-fn click(w: HWND, x: i32, bar: &Bar) {
+fn click(w: HWND, x: i32, bar: &Bar, preview: bool) {
     let Some((_, _, action)) = bar
         .buttons()
         .into_iter()
@@ -363,34 +454,8 @@ fn click(w: HWND, x: i32, bar: &Bar) {
         return;
     };
     match action {
-        Action::Start | Action::Controls => {
-            let entries: &[(&str, &str)] = if action == Action::Start {
-                &[
-                    ("文件资源管理器", "explorer.exe"),
-                    ("所有应用", "shell:AppsFolder"),
-                    ("记事本", "notepad.exe"),
-                    ("计算器", "calculator:"),
-                    ("Windows 设置", "ms-settings:"),
-                    ("退出 Arke Bar", ""),
-                ]
-            } else {
-                &[
-                    ("音量和声音", "ms-settings:sound"),
-                    ("亮度和显示", "ms-settings:display"),
-                    ("网络和 Internet", "ms-settings:network-status"),
-                    ("蓝牙", "ms-settings:bluetooth"),
-                ]
-            };
-            let labels: Vec<_> = entries.iter().map(|(name, _)| name.to_string()).collect();
-            if let Some(i) = popup(w, x, &labels) {
-                let target = entries[i].1;
-                if target.is_empty() {
-                    unsafe { PostQuitMessage(0) }
-                } else {
-                    launch(target);
-                }
-            }
-        }
+        Action::Start => panel::start(bar, x),
+        Action::Controls => panel::controls(bar, x),
         Action::Group(i) | Action::More(i) => {
             let groups = if matches!(action, Action::More(_)) {
                 &bar.groups[i..]
@@ -398,7 +463,7 @@ fn click(w: HWND, x: i32, bar: &Bar) {
                 &bar.groups[i..=i]
             };
             let tasks: Vec<_> = groups.iter().flatten().collect();
-            if tasks.len() == 1 {
+            if tasks.len() == 1 && !preview {
                 unsafe {
                     let target = tasks[0].handle as HWND;
                     if GetForegroundWindow() == target {
@@ -407,6 +472,23 @@ fn click(w: HWND, x: i32, bar: &Bar) {
                         activate(tasks[0]);
                     }
                 }
+                return;
+            }
+            let cols = tasks
+                .len()
+                .min((bar.width / (bar.height * 4)).clamp(1, 4) as usize);
+            if tasks.len() <= cols * 2
+                && panel::open(
+                    bar,
+                    x,
+                    "窗口预览",
+                    tasks
+                        .iter()
+                        .map(|t| (t.title.clone(), panel::Command::Window((*t).clone())))
+                        .collect(),
+                    cols as i32,
+                )
+            {
                 return;
             }
             let labels: Vec<_> = tasks.iter().map(|t| t.title.clone()).collect();
@@ -420,17 +502,62 @@ fn click(w: HWND, x: i32, bar: &Bar) {
 unsafe extern "system" fn wndproc(w: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
     unsafe {
         match msg {
-            WM_PAINT | WM_LBUTTONUP => {
+            WM_PAINT | WM_LBUTTONDOWN | WM_LBUTTONUP | WM_RBUTTONUP => {
                 let bar =
                     BARS.with_borrow(|bars| bars.iter().find(|b| b.hwnd == w as usize).cloned());
                 if let Some(b) = bar {
                     if msg == WM_PAINT {
                         paint(w, &b);
                     } else {
-                        click(w, lp as i16 as i32, &b);
+                        let x = lp as i16 as i32;
+                        let index = b.buttons().into_iter().find_map(|(l, r, a)| match a {
+                            Action::Group(i) if x >= l && x < r => Some(i),
+                            _ => None,
+                        });
+                        if msg == WM_LBUTTONDOWN {
+                            if let Some(i) = index {
+                                SetCapture(w);
+                                DRAG.set(Some((w as usize, b.groups[i][0].app.clone(), x)));
+                            }
+                            return 0;
+                        }
+                        if msg == WM_LBUTTONUP {
+                            if let Some((owner, source, start)) = DRAG.take() {
+                                ReleaseCapture();
+                                if owner != w as usize {
+                                    return 0;
+                                }
+                                let Some(i) = index else {
+                                    return 0;
+                                };
+                                if (start - x).abs() > 6 {
+                                    let changed = BARS.with_borrow_mut(|bars| {
+                                        let bar = bars.iter_mut().find(|b| b.hwnd == owner)?;
+                                        reorder(&mut bar.groups, &source, i).then(|| bar.clone())
+                                    });
+                                    if let Some(after) = changed {
+                                        slide(w, &b, &after);
+                                    }
+                                    InvalidateRect(w, null(), 0);
+                                    return 0;
+                                }
+                                if b.groups[i][0].app != source {
+                                    return 0;
+                                }
+                            }
+                        }
+                        click(w, x, &b, msg == WM_RBUTTONUP);
                     }
                     return 0;
                 }
+            }
+            WM_TIMER if wp == 2 => {
+                tick(w);
+                return 0;
+            }
+            WM_CAPTURECHANGED => {
+                DRAG.take();
+                return 0;
             }
             WM_MOUSEACTIVATE => return MA_NOACTIVATE as isize,
             WM_CLOSE => {
@@ -460,6 +587,7 @@ pub fn run() {
         if RegisterClassW(&class) == 0 {
             return;
         }
+        panel::register();
         refresh();
         let timer = SetTimer(null_mut(), 0, 1000, None);
         if timer == 0 {
@@ -475,6 +603,7 @@ pub fn run() {
             DispatchMessageW(&msg);
         }
         KillTimer(null_mut(), timer);
+        panel::close();
         for b in BARS.take() {
             DestroyWindow(b.hwnd as HWND);
         }
