@@ -6,7 +6,6 @@ license.workspace = true
 
 [dependencies]
 arke-core = { path = "../../crates/arke-core" }
-arke-anim = { path = "../../crates/arke-anim" }
 arke-sys = { path = "../../crates/arke-sys" }
 arke-ui = { path = "../../crates/arke-ui" }
 
