@@ -39,7 +39,7 @@ pub enum Action {
     More(usize),
     Controls,
 }
-pub fn layout(width: i32, h: i32, count: usize) -> Vec<(i32, i32, Action)> {
+pub fn layout(width: i32, h: i32, count: usize, stats: bool) -> Vec<(i32, i32, Action)> {
     use Action::*;
     let h = h.min(width / 4).max(1);
     let mut out = vec![(0, h, Menu)];
@@ -55,7 +55,7 @@ pub fn layout(width: i32, h: i32, count: usize) -> Vec<(i32, i32, Action)> {
     if width >= 12 * h {
         add(Network, h);
     }
-    if width >= 16 * h {
+    if stats && width >= 16 * h {
         add(Stats, 4 * h);
     }
     let fixed: &[Action] = if width >= 10 * h {
@@ -108,7 +108,7 @@ mod tests {
     #[test]
     fn responsive_layout() {
         for width in 160..2400 {
-            let buttons = layout(width, 40, 100);
+            let buttons = layout(width, 40, 100, true);
             assert!(buttons.windows(2).all(|w| w[0].1 <= w[1].0));
             assert_eq!(buttons.last().unwrap().1, width);
             let visible = buttons
@@ -117,7 +117,7 @@ mod tests {
                 .count();
             assert!(buttons.iter().any(|b| b.2 == Action::More(visible)));
         }
-        let row = layout(1920, 40, 4);
+        let row = layout(1920, 40, 4, true);
         assert_eq!(row.iter().find(|b| b.2 == Action::Search).unwrap().0, 800);
     }
     #[test]
@@ -282,5 +282,116 @@ mod preview4 {
         assert_eq!(live[0][0].handle, 9);
         prefs.update(&live, Some("a.exe"));
         assert!(!prefs.pinned("a.exe"));
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct BarOptions {
+    pub material: usize,
+    pub height: i32,
+    pub preview: bool,
+    pub delay: u64,
+    pub stats: bool,
+}
+pub const HEIGHTS: [i32; 3] = [36, 40, 48];
+pub const DELAYS: [u64; 3] = [160, 320, 600];
+impl Default for BarOptions {
+    fn default() -> Self {
+        Self {
+            material: 0,
+            height: 40,
+            preview: true,
+            delay: 320,
+            stats: true,
+        }
+    }
+}
+impl BarOptions {
+    pub fn parse(text: &str) -> Self {
+        let mut out = Self::default();
+        for line in text.lines() {
+            let Some((key, val)) = line.split_once('=') else {
+                continue;
+            };
+            match key.trim() {
+                "material" => {
+                    if let Ok(v @ 0..=2) = val.trim().parse() {
+                        out.material = v;
+                    }
+                }
+                "height" => {
+                    if let Some(v) = val.trim().parse().ok().filter(|v| HEIGHTS.contains(v)) {
+                        out.height = v;
+                    }
+                }
+                "preview" => {
+                    if let Ok(v) = val.trim().parse() {
+                        out.preview = v;
+                    }
+                }
+                "delay" => {
+                    if let Some(v) = val.trim().parse().ok().filter(|v| DELAYS.contains(v)) {
+                        out.delay = v;
+                    }
+                }
+                "stats" => {
+                    if let Ok(v) = val.trim().parse() {
+                        out.stats = v;
+                    }
+                }
+                _ => {}
+            }
+        }
+        out
+    }
+    pub fn encode(self) -> String {
+        format!(
+            "material={}\nheight={}\npreview={}\ndelay={}\nstats={}\n",
+            self.material, self.height, self.preview, self.delay, self.stats
+        )
+    }
+}
+#[cfg(test)]
+mod option_tests {
+    use super::*;
+    #[test]
+    fn preferences_round_trip() {
+        for material in 0..3 {
+            for height in HEIGHTS {
+                for delay in DELAYS {
+                    let prefs = BarOptions {
+                        material,
+                        height,
+                        preview: false,
+                        delay,
+                        stats: false,
+                    };
+                    assert_eq!(BarOptions::parse(&prefs.encode()), prefs);
+                }
+            }
+        }
+    }
+    #[test]
+    fn invalid_values_fall_back_independently() {
+        assert_eq!(
+            BarOptions::parse(
+                "height=-1\nmaterial=42\npreview=no\ndelay=30\nstats=false\nunknown=5"
+            ),
+            BarOptions {
+                stats: false,
+                ..Default::default()
+            }
+        );
+    }
+    #[test]
+    fn optional_stats_do_not_shift_center() {
+        let a = layout(1920, 40, 5, true);
+        let b = layout(1920, 40, 5, false);
+        assert!(a.iter().any(|x| x.2 == Action::Stats));
+        assert!(!b.iter().any(|x| x.2 == Action::Stats));
+        assert_eq!(
+            a.iter().find(|x| x.2 == Action::Start),
+            b.iter().find(|x| x.2 == Action::Start)
+        );
     }
 }

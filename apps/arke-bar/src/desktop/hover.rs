@@ -122,7 +122,7 @@ fn drive(w: HWND, state: &mut Hover, pt: POINT, r: RECT) -> bool {
                 < Duration::from_millis(180);
     }
     state.outside = None;
-    if !state.shown && state.entered.elapsed() >= Duration::from_millis(320) {
+    if !state.shown && state.entered.elapsed() >= Duration::from_millis(settings::get().delay) {
         let group = &bar.groups[index];
         let cols = group
             .len()
@@ -231,7 +231,7 @@ fn live_preview_keeps_focus() {
         };
         let pt = POINT { x, y: r.top + 10 };
         assert!(drive(owner, &mut h, pt, r) && !h.shown);
-        h.entered -= Duration::from_millis(400);
+        h.entered -= Duration::from_millis(750);
         assert!(drive(owner, &mut h, pt, r) && h.shown);
         assert!(panel::passive());
         assert!(panel::has_thumbnail());

@@ -6,17 +6,15 @@ use windows_sys::Win32::UI::Shell::{
 
 pub(super) const CALLBACK: u32 = WM_APP + 32;
 thread_local! {
- static STYLE:Cell<i32>=const{Cell::new(DWMSBT_MAINWINDOW)};
- static PREVIEWS:Cell<bool>=const{Cell::new(true)};
  static OWNER:Cell<usize>=const{Cell::new(0)};
  static HIDDEN:Cell<bool>=const{Cell::new(false)};
  static RESTART:u32=unsafe{RegisterWindowMessageW(wide("TaskbarCreated").as_ptr())};
 }
 pub(super) fn style() -> i32 {
-    STYLE.get()
+    [DWMSBT_MAINWINDOW, DWMSBT_TRANSIENTWINDOW, DWMSBT_NONE][settings::get().material]
 }
 pub(super) fn previews() -> bool {
-    PREVIEWS.get()
+    settings::get().preview
 }
 pub(super) fn restore() {
     if hidden() {
@@ -140,7 +138,7 @@ pub(super) fn event(w: HWND, msg: u32) {
                 pt.x - rect.left,
                 &[
                     cmd.into(),
-                    "通知区域设置".into(),
+                    "Arke Bar 设置…".into(),
                     if previews() {
                         "关闭悬停预览"
                     } else {
@@ -150,6 +148,7 @@ pub(super) fn event(w: HWND, msg: u32) {
                     format!("{}云母", check(DWMSBT_MAINWINDOW)),
                     format!("{}磨砂", check(DWMSBT_TRANSIENTWINDOW)),
                     format!("{}纯色", check(DWMSBT_NONE)),
+                    "Windows 任务栏设置".into(),
                     "退出 Arke Bar".into(),
                 ],
             );
@@ -166,24 +165,17 @@ pub(super) fn event(w: HWND, msg: u32) {
             HIDDEN.set(!hidden());
             refresh();
         }
-        Some(1) => launch("ms-settings:taskbar"),
-        Some(2) => PREVIEWS.set(!previews()),
-        Some(i @ 3..=5) => {
-            STYLE.set([DWMSBT_MAINWINDOW, DWMSBT_TRANSIENTWINDOW, DWMSBT_NONE][i - 3]);
-            for bar in BARS.with_borrow(Clone::clone) {
-                let hwnd = bar.hwnd as HWND;
-                let glass = backdrop(hwnd);
-                BARS.with_borrow_mut(|bars| {
-                    if let Some(b) = bars.iter_mut().find(|b| b.hwnd == bar.hwnd) {
-                        b.glass = glass;
-                    }
-                });
-                unsafe {
-                    InvalidateRect(hwnd, null(), 0);
-                }
-            }
-        }
-        Some(6) => unsafe { PostQuitMessage(0) },
+        Some(1) => settings::open(),
+        Some(2) => settings::apply(BarOptions {
+            preview: !previews(),
+            ..settings::get()
+        }),
+        Some(i @ 3..=5) => settings::apply(BarOptions {
+            material: i - 3,
+            ..settings::get()
+        }),
+        Some(6) => launch("ms-settings:taskbar"),
+        Some(7) => unsafe { PostQuitMessage(0) },
         _ => {}
     }
 }

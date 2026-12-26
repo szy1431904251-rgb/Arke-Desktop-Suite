@@ -1,5 +1,6 @@
 mod hover;
 mod panel;
+mod settings;
 mod tray;
 fn backdrop(w: HWND) -> bool {
     use windows_sys::Win32::UI::Controls::MARGINS;
@@ -88,6 +89,14 @@ fn sample() -> Status {
     unsafe {
         let mut t = SYSTEMTIME::default();
         GetLocalTime(&mut t);
+        if !settings::get().stats {
+            LAST.set(None);
+            return Status {
+                time: format!("{:02}:{:02}", t.wHour, t.wMinute),
+                date: format!("{}/{:02}/{:02}", t.wYear, t.wMonth, t.wDay),
+                ..Default::default()
+            };
+        }
         let mut mem = MEMORYSTATUSEX {
             dwLength: size_of::<MEMORYSTATUSEX>() as _,
             ..Default::default()
@@ -263,7 +272,12 @@ thread_local! {
 }
 impl Bar {
     fn buttons(&self) -> Vec<(i32, i32, Action)> {
-        layout(self.width, self.height, self.groups.len())
+        layout(
+            self.width,
+            self.height,
+            self.groups.len(),
+            settings::get().stats,
+        )
     }
 }
 
@@ -382,7 +396,7 @@ fn refresh() {
                 }
                 glass = backdrop(w);
             }
-            let h = (GetDpiForWindow(w) as i32 * 40 / 96).max(32);
+            let h = (GetDpiForWindow(w) as i32 * settings::get().height / 96).max(32);
             let width = r.right - r.left;
             let mut rect = RECT::default();
             GetWindowRect(w, &mut rect);
@@ -541,7 +555,7 @@ fn paint(w: HWND, bar: &Bar) {
             }
             let white = 0xf6eee9;
             match action {
-                Action::Menu => icon("\u{e700}", white),
+                Action::Menu => icon("\u{e713}", white),
                 Action::Search => icon("\u{e721}", white),
                 Action::Overview => icon("\u{e7c4}", white),
                 Action::Start => {
@@ -833,7 +847,8 @@ fn click(w: HWND, x: i32, bar: &Bar, preview: bool) {
         Action::Clock => launch("ms-settings:dateandtime"),
         Action::Files => launch("explorer.exe"),
         Action::Stats => launch("taskmgr.exe"),
-        Action::Menu | Action::Start => panel::start(bar, x),
+        Action::Menu => settings::open(),
+        Action::Start => panel::start(bar, x),
         Action::Controls => panel::controls(bar, x),
         Action::Group(i) | Action::More(i) => {
             let groups = if matches!(action, Action::More(_)) {
@@ -924,7 +939,11 @@ unsafe extern "system" fn wndproc(w: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> 
     unsafe {
         match msg {
             k if k == WM_APP + 33 => {
-                tray::restore();
+                if wp == 1 {
+                    settings::open();
+                } else {
+                    tray::restore();
+                }
                 return 0;
             }
             tray::CALLBACK if wp == 5 => {
@@ -1045,10 +1064,11 @@ unsafe extern "system" fn wndproc(w: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> 
 pub fn run() {
     unsafe {
         SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
+        let want_settings = std::env::args_os().any(|s| s == "--settings");
         let name = wide("ArkeBarPreview");
         let existing = FindWindowW(name.as_ptr(), null());
         if !existing.is_null() {
-            PostMessageW(existing, WM_APP + 33, 0, 0);
+            PostMessageW(existing, WM_APP + 33, want_settings as usize, 0);
             return;
         }
         let class = WNDCLASSW {
@@ -1063,6 +1083,9 @@ pub fn run() {
         }
         panel::register();
         refresh();
+        if want_settings {
+            settings::open();
+        }
         let timer = SetTimer(null_mut(), 0, 1000, None);
         if timer == 0 {
             return;
@@ -1078,6 +1101,7 @@ pub fn run() {
         }
         KillTimer(null_mut(), timer);
         hover::cancel();
+        settings::close();
         tray::remove();
         panel::close();
         for b in BARS.take() {
