@@ -5,6 +5,8 @@ on:
     branches:
       - main
       - "feat/**"
+    tags:
+      - "v*"
   pull_request:
   workflow_dispatch:
 
@@ -29,6 +31,8 @@ jobs:
   build-windows:
     name: Build Argus (Windows x64 MSVC)
     runs-on: windows-latest
+    permissions:
+      contents: write
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
@@ -46,3 +50,26 @@ jobs:
         with:
           name: argus-windows-x64
           path: target/release/argus.exe
+      - name: Publish GitHub Release
+        if: startsWith(github.ref, 'refs/tags/v')
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $tag = '${{ github.ref_name }}'
+          $lines = @(
+            ('## Argus ' + $tag + ' (Arke 桌面替换套件 · 第一期)'),
+            '',
+            '### 下载与使用',
+            '1. 直接点击下方 **Assets** 中的 **`argus.exe`** 下载（单文件绿色便携版，约 **650 KB**，Windows 11 64 位双击即用，无需安装）。',
+            '2. 默认**纯绿色运行，不修改任何系统设置**；如需将配置文件保存在同目录，可在 `argus.exe` 旁新建空文件 `arke.portable`。',
+            '3. 如需 **0 延迟托盘常驻唤醒** 或 **接管 `Ctrl+Shift+Esc` 替换系统任务管理器**，可在软件内「设置」页面一键开启，并随时可点击 **「一键恢复 Windows 默认设置」** 完整还原。',
+            '',
+            '### 核心特性',
+            '- **毫秒级首帧启动**：DirectComposition + Direct2D 原生硬件加速渲染，后台单次 `NtQuerySystemInformation` 异步采集',
+            '- **极低资源占用**：零 Electron / .NET / WebView，空闲 0% GPU，隐藏至托盘时自动裁剪显存与工作集',
+            '- **Windows 11 原生体验**：真实 Mica 半透明毛玻璃、圆角、Snap Layouts、深浅色自动跟随与物理弹簧动画',
+            '- **四大核心视图**：进程秒搜/强杀/挂起/效能模式、CPU/内存/GPU/磁盘/网络实时波形、开机启动项无损开关、系统服务启停'
+          )
+          Set-Content -Path release-notes.md -Value ($lines -join "`n") -Encoding utf8
+          gh release create $tag target/release/argus.exe --title ("Argus " + $tag + " — 极速原生 Windows 11 任务管理器 (Arke 套件)") --notes-file release-notes.md
