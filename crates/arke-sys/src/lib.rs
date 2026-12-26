@@ -2,11 +2,15 @@ pub mod cli;
 pub mod journal;
 
 #[cfg(windows)]
+pub mod apps_scan;
+#[cfg(windows)]
 pub mod autostart;
 #[cfg(windows)]
 pub mod clipboard;
 #[cfg(windows)]
 pub mod privilege;
+#[cfg(windows)]
+pub mod shell_ctl;
 #[cfg(windows)]
 pub mod single_instance;
 #[cfg(windows)]

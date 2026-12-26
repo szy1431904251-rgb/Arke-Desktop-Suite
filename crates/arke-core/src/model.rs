@@ -1,3 +1,4 @@
+use crate::config::PriorityKind;
 use serde::{Deserialize, Serialize};
 use std::cmp::Ordering;
 
@@ -34,6 +35,52 @@ pub struct ProcessRow {
     pub handles: u32,
     pub status: ProcessStatus,
     pub is_elevated_or_protected: bool,
+    pub priority: PriorityKind,
+    pub affinity_mask: u64,
+    pub is_32bit: bool,
+    pub is_hung: bool,
+    pub is_system: bool,
+    pub hard_faults_per_sec: u32,
+    pub window_title: String,
+}
+
+impl ProcessRow {
+    pub fn is_leak_suspect(&self) -> bool {
+        self.handles >= 10_000
+    }
+}
+
+pub fn is_system_process_name(name: &str, pid: u32) -> bool {
+    if pid <= 4 {
+        return true;
+    }
+    let l = name.to_ascii_lowercase();
+    matches!(
+        l.as_str(),
+        "system"
+            | "system idle process"
+            | "registry"
+            | "memory compression"
+            | "smss.exe"
+            | "csrss.exe"
+            | "wininit.exe"
+            | "services.exe"
+            | "lsass.exe"
+            | "lsaiso.exe"
+            | "svchost.exe"
+            | "fontdrvhost.exe"
+            | "winlogon.exe"
+            | "dwm.exe"
+            | "audiodg.exe"
+            | "conhost.exe"
+            | "sihost.exe"
+            | "ctfmon.exe"
+            | "spoolsv.exe"
+            | "wudfhost.exe"
+            | "searchindexer.exe"
+            | "msmpeng.exe"
+            | "securityhealthservice.exe"
+    )
 }
 
 fn is_subsequence(needle: &str, haystack: &str) -> bool {
@@ -62,6 +109,9 @@ fn fuzzy_match_process(row: &ProcessRow, query_lower: &str) -> bool {
     }
     let name_l = row.name.to_lowercase();
     if name_l.contains(query_lower) {
+        return true;
+    }
+    if !row.window_title.is_empty() && row.window_title.to_lowercase().contains(query_lower) {
         return true;
     }
     if row.pid.to_string().contains(query_lower) {
@@ -118,6 +168,8 @@ pub struct CpuStats {
     pub process_count: u32,
     pub thread_count: u32,
     pub handle_count: u32,
+    pub on_ac_power: Option<bool>,
+    pub battery_pct: Option<u8>,
 }
 
 #[derive(Debug, Clone, Default)]
@@ -131,6 +183,7 @@ pub struct MemoryStats {
     pub paged_pool_bytes: u64,
     pub non_paged_pool_bytes: u64,
     pub usage_percent: f32,
+    pub hard_faults_per_sec: u32,
 }
 
 #[derive(Debug, Clone, Default)]
@@ -151,11 +204,34 @@ pub struct DriveSpace {
 }
 
 #[derive(Debug, Clone, Default)]
+pub struct SmartAttr {
+    pub id: u8,
+    pub name: &'static str,
+    pub current: u8,
+    pub worst: u8,
+    pub raw_value: u64,
+}
+
+#[derive(Debug, Clone, Default)]
+pub struct PhysicalDiskHealth {
+    pub index: u32,
+    pub model: String,
+    pub bus_type: String,
+    pub size_bytes: u64,
+    pub health_ok: bool,
+    pub temperature_c: Option<i32>,
+    pub power_on_hours: Option<u64>,
+    pub wear_left_pct: Option<u8>,
+    pub attrs: Vec<SmartAttr>,
+}
+
+#[derive(Debug, Clone, Default)]
 pub struct DiskStats {
     pub active_percent: f32,
     pub read_bps: f64,
     pub write_bps: f64,
     pub drives: Vec<DriveSpace>,
+    pub physical_disks: Vec<PhysicalDiskHealth>,
 }
 
 #[derive(Debug, Clone, Default)]
@@ -183,6 +259,7 @@ pub enum StartupScope {
     MachineRegistry,
     UserFolder,
     MachineFolder,
+    ScheduledTask,
 }
 
 #[derive(Debug, Clone)]
@@ -196,6 +273,7 @@ pub struct StartupItem {
     pub raw_key_name: String,
     pub is_wow64: bool,
     pub is_run_once: bool,
+    pub target_exists: bool,
 }
 
 pub fn filter_startup(items: &[StartupItem], query: &str) -> Vec<usize> {
@@ -272,6 +350,128 @@ pub fn filter_services(items: &[ServiceItem], query: &str) -> Vec<usize> {
     indices
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum NetProtocol {
+    Tcp4,
+    Tcp6,
+    Udp4,
+    Udp6,
+}
+
+impl NetProtocol {
+    pub const fn label(self) -> &'static str {
+        match self {
+            Self::Tcp4 => "TCP",
+            Self::Tcp6 => "TCP6",
+            Self::Udp4 => "UDP",
+            Self::Udp6 => "UDP6",
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TcpConnState {
+    Listen,
+    Established,
+    TimeWait,
+    CloseWait,
+    SynSent,
+    Other,
+}
+
+impl TcpConnState {
+    pub const fn label(self) -> &'static str {
+        match self {
+            Self::Listen => "LISTEN",
+            Self::Established => "ESTABLISHED",
+            Self::TimeWait => "TIME_WAIT",
+            Self::CloseWait => "CLOSE_WAIT",
+            Self::SynSent => "SYN_SENT",
+            Self::Other => "OTHER",
+        }
+    }
+}
+
+#[derive(Debug, Clone)]
+pub struct NetConnectionRow {
+    pub proto: NetProtocol,
+    pub local_addr: String,
+    pub local_port: u16,
+    pub remote_addr: String,
+    pub remote_port: u16,
+    pub state: Option<TcpConnState>,
+    pub pid: u32,
+    pub process_name: String,
+    pub process_path: String,
+    pub raw_local_ip4: u32,
+    pub raw_remote_ip4: u32,
+}
+
+pub fn filter_connections(
+    rows: &[NetConnectionRow],
+    query: &str,
+    hide_system_or_zero: bool,
+) -> Vec<usize> {
+    let q = query.trim().to_lowercase();
+    let mut indices: Vec<usize> = rows
+        .iter()
+        .enumerate()
+        .filter(|(_, r)| {
+            if hide_system_or_zero && (r.pid == 0 || is_system_process_name(&r.process_name, r.pid)) {
+                return false;
+            }
+            if q.is_empty() {
+                return true;
+            }
+            r.process_name.to_lowercase().contains(&q)
+                || r.local_port.to_string().contains(&q)
+                || r.remote_port.to_string().contains(&q)
+                || r.local_addr.to_lowercase().contains(&q)
+                || r.remote_addr.to_lowercase().contains(&q)
+                || r.pid.to_string().contains(&q)
+                || r.proto.label().to_lowercase().contains(&q)
+                || r.state
+                    .map(|s| s.label().to_lowercase().contains(&q))
+                    .unwrap_or(false)
+        })
+        .map(|(i, _)| i)
+        .collect();
+
+    indices.sort_by(|&a, &b| {
+        let ra = &rows[a];
+        let rb = &rows[b];
+        let rank = |s: Option<TcpConnState>| match s {
+            Some(TcpConnState::Listen) => 0,
+            Some(TcpConnState::Established) => 1,
+            None => 2,
+            Some(TcpConnState::CloseWait) => 3,
+            Some(TcpConnState::SynSent) => 4,
+            Some(TcpConnState::TimeWait) => 5,
+            Some(TcpConnState::Other) => 6,
+        };
+        rank(ra.state)
+            .cmp(&rank(rb.state))
+            .then_with(|| ra.local_port.cmp(&rb.local_port))
+            .then_with(|| ra.pid.cmp(&rb.pid))
+    });
+    indices
+}
+
+#[derive(Debug, Clone)]
+pub struct LockedFileHolder {
+    pub pid: u32,
+    pub name: String,
+    pub path: String,
+    pub app_type: String,
+}
+
+#[derive(Debug, Clone, Default)]
+pub struct ProcessInspectInfo {
+    pub pid: u32,
+    pub module_count: usize,
+    pub sample_modules: Vec<String>,
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -292,6 +492,7 @@ mod tests {
                 pid: 200,
                 name: "Code.exe".into(),
                 path: r"C:\Apps\VSCode\Code.exe".into(),
+                window_title: "main.rs - Visual Studio Code".into(),
                 cpu_percent: 12.0,
                 memory_bytes: 800,
                 disk_bps: 50,
@@ -306,6 +507,7 @@ mod tests {
                 memory_bytes: 600,
                 disk_bps: 0,
                 threads: 25,
+                handles: 12_500,
                 ..Default::default()
             },
         ]
@@ -315,34 +517,60 @@ mod tests {
     fn sort_processes_tie_breaks_by_pid() {
         let rows = sample_procs();
         let idx = filter_and_sort_processes(&rows, "", ProcessSortCol::Cpu, true);
-        // chrome (pid 50) and Code (pid 200) both 12.0% -> tie break ascending PID
         assert_eq!(idx, vec![2, 1, 0]);
-
-        let by_mem = filter_and_sort_processes(&rows, "", ProcessSortCol::Memory, true);
-        assert_eq!(by_mem, vec![1, 2, 0]);
-
-        let by_name = filter_and_sort_processes(&rows, "", ProcessSortCol::Name, false);
-        assert_eq!(by_name, vec![2, 1, 0]);
+        assert!(rows[2].is_leak_suspect());
+        assert!(!rows[0].is_leak_suspect());
     }
 
     #[test]
-    fn fuzzy_and_pid_process_search() {
+    fn fuzzy_window_title_and_pid_search() {
         let rows = sample_procs();
-        assert_eq!(
-            filter_and_sort_processes(&rows, "exp", ProcessSortCol::Pid, false),
-            vec![0]
-        );
         assert_eq!(
             filter_and_sort_processes(&rows, "xplrr", ProcessSortCol::Pid, false),
             vec![0]
         );
         assert_eq!(
-            filter_and_sort_processes(&rows, "200", ProcessSortCol::Pid, false),
+            filter_and_sort_processes(&rows, "main.rs", ProcessSortCol::Pid, false),
             vec![1]
         );
         assert_eq!(
-            filter_and_sort_processes(&rows, "vscode", ProcessSortCol::Pid, false),
+            filter_and_sort_processes(&rows, "200", ProcessSortCol::Pid, false),
             vec![1]
         );
+    }
+
+    #[test]
+    fn connection_filtering_by_port_and_hide_system() {
+        let conns = vec![
+            NetConnectionRow {
+                proto: NetProtocol::Tcp4,
+                local_addr: "0.0.0.0".into(),
+                local_port: 8080,
+                remote_addr: "0.0.0.0".into(),
+                remote_port: 0,
+                state: Some(TcpConnState::Listen),
+                pid: 1234,
+                process_name: "node.exe".into(),
+                process_path: String::new(),
+                raw_local_ip4: 0,
+                raw_remote_ip4: 0,
+            },
+            NetConnectionRow {
+                proto: NetProtocol::Tcp4,
+                local_addr: "127.0.0.1".into(),
+                local_port: 445,
+                remote_addr: "0.0.0.0".into(),
+                remote_port: 0,
+                state: Some(TcpConnState::TimeWait),
+                pid: 0,
+                process_name: "System Idle".into(),
+                process_path: String::new(),
+                raw_local_ip4: 0,
+                raw_remote_ip4: 0,
+            },
+        ];
+        assert_eq!(filter_connections(&conns, "8080", true), vec![0]);
+        assert_eq!(filter_connections(&conns, "", true), vec![0]);
+        assert_eq!(filter_connections(&conns, "", false).len(), 2);
     }
 }

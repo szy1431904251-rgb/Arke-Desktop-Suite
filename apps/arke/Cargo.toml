@@ -1,0 +1,19 @@
+[package]
+name = "arke"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+arke-core = { path = "../../crates/arke-core" }
+arke-sys = { path = "../../crates/arke-sys" }
+arke-ui = { path = "../../crates/arke-ui" }
+
+[target.'cfg(windows)'.dependencies]
+windows = { workspace = true, features = [
+    "Win32_Foundation",
+    "Win32_UI_WindowsAndMessaging",
+] }
+
+[build-dependencies]
+embed-resource = "3"

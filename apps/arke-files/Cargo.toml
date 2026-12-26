@@ -1,0 +1,24 @@
+[package]
+name = "arke-files"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+arke-core = { path = "../../crates/arke-core" }
+arke-anim = { path = "../../crates/arke-anim" }
+arke-sys = { path = "../../crates/arke-sys" }
+arke-ui = { path = "../../crates/arke-ui" }
+zip.workspace = true
+
+[target.'cfg(windows)'.dependencies]
+windows-core.workspace = true
+windows = { workspace = true, features = [
+    "Win32_Foundation",
+    "Win32_Storage_FileSystem",
+    "Win32_UI_Shell",
+    "Win32_UI_WindowsAndMessaging",
+] }
+
+[build-dependencies]
+embed-resource = "3"

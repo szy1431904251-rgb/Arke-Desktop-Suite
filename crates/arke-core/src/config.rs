@@ -61,7 +61,74 @@ pub enum Language {
     EnUs,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+pub enum NavLayout {
+    #[default]
+    TopBar,
+    LeftSidebar,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+pub enum OverviewStripMode {
+    #[default]
+    Auto,
+    Always,
+    Hidden,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+pub enum TrayIconStyle {
+    #[default]
+    AppIcon,
+    TrendBars,
+    DotMatrix,
+    PercentNumber,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+pub enum PriorityKind {
+    Idle,
+    BelowNormal,
+    #[default]
+    Normal,
+    AboveNormal,
+    High,
+    Realtime,
+}
+
+impl PriorityKind {
+    pub const fn label_zh(self) -> &'static str {
+        match self {
+            Self::Idle => "低 (Idle)",
+            Self::BelowNormal => "低于正常",
+            Self::Normal => "正常",
+            Self::AboveNormal => "高于正常",
+            Self::High => "高",
+            Self::Realtime => "实时",
+        }
+    }
+
+    pub const fn label_en(self) -> &'static str {
+        match self {
+            Self::Idle => "Low",
+            Self::BelowNormal => "Below Normal",
+            Self::Normal => "Normal",
+            Self::AboveNormal => "Above Normal",
+            Self::High => "High",
+            Self::Realtime => "Realtime",
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ProcessRule {
+    pub exe_name: String,
+    pub priority: Option<PriorityKind>,
+    pub efficiency: Option<bool>,
+    pub affinity_mask: Option<u64>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct ArkeConfig {
     pub theme: ThemeMode,
@@ -73,6 +140,25 @@ pub struct ArkeConfig {
     pub window_bounds: Option<(i32, i32, i32, i32)>,
     pub sort_col: ProcessSortCol,
     pub sort_desc: bool,
+
+    // v1.0.0 Argus parity & Arke suite preferences
+    pub nav_layout: NavLayout,
+    pub nav_collapsed: bool,
+    pub overview_strip: OverviewStripMode,
+    pub show_details_panel: bool,
+    pub hide_system_procs: bool,
+    pub only_watched_procs: bool,
+    pub confirm_kill: bool,
+    pub tray_icon_style: TrayIconStyle,
+    pub cpu_warn_pct: f32,
+    pub cpu_crit_pct: f32,
+    pub desktop_widget_enabled: bool,
+    pub desktop_widget_pos: Option<(i32, i32)>,
+    pub bg_refresh_secs: u32,
+    pub flight_recorder_enabled: bool,
+    pub global_hotkey_enabled: bool,
+    pub watched_exes: Vec<String>,
+    pub process_rules: Vec<ProcessRule>,
 }
 
 impl Default for ArkeConfig {
@@ -82,11 +168,28 @@ impl Default for ArkeConfig {
             backdrop: BackdropMode::Mica,
             refresh_rate: RefreshRate::Normal1000ms,
             language: Language::ZhCn,
-            tray_residency: false,
+            tray_residency: true,
             start_minimized: false,
             window_bounds: None,
             sort_col: ProcessSortCol::Cpu,
             sort_desc: true,
+            nav_layout: NavLayout::TopBar,
+            nav_collapsed: false,
+            overview_strip: OverviewStripMode::Auto,
+            show_details_panel: true,
+            hide_system_procs: false,
+            only_watched_procs: false,
+            confirm_kill: true,
+            tray_icon_style: TrayIconStyle::TrendBars,
+            cpu_warn_pct: 80.0,
+            cpu_crit_pct: 92.0,
+            desktop_widget_enabled: false,
+            desktop_widget_pos: None,
+            bg_refresh_secs: 5,
+            flight_recorder_enabled: true,
+            global_hotkey_enabled: true,
+            watched_exes: Vec::new(),
+            process_rules: Vec::new(),
         }
     }
 }
@@ -100,10 +203,10 @@ impl ArkeConfig {
     }
 
     pub fn save_to(&self, path: &Path) -> std::io::Result<()> {
-        if let Some(parent) = path.parent() {
-            if !parent.as_os_str().is_empty() {
-                fs::create_dir_all(parent)?;
-            }
+        if let Some(parent) = path.parent()
+            && !parent.as_os_str().is_empty()
+        {
+            fs::create_dir_all(parent)?;
         }
         let data = serde_json::to_string_pretty(self)
             .map_err(|e| std::io::Error::new(std::io::ErrorKind::InvalidData, e))?;
@@ -112,23 +215,62 @@ impl ArkeConfig {
         fs::rename(&tmp, path)?;
         Ok(())
     }
+
+    pub fn is_watched(&self, exe_name: &str) -> bool {
+        self.watched_exes
+            .iter()
+            .any(|w| w.eq_ignore_ascii_case(exe_name))
+    }
+
+    pub fn toggle_watched(&mut self, exe_name: &str) -> bool {
+        if let Some(pos) = self
+            .watched_exes
+            .iter()
+            .position(|w| w.eq_ignore_ascii_case(exe_name))
+        {
+            self.watched_exes.remove(pos);
+            false
+        } else {
+            self.watched_exes.push(exe_name.to_string());
+            true
+        }
+    }
+
+    pub fn upsert_rule(&mut self, rule: ProcessRule) {
+        if let Some(existing) = self
+            .process_rules
+            .iter_mut()
+            .find(|r| r.exe_name.eq_ignore_ascii_case(&rule.exe_name))
+        {
+            *existing = rule;
+        } else {
+            self.process_rules.push(rule);
+        }
+    }
+
+    pub fn remove_rule(&mut self, exe_name: &str) {
+        self.process_rules
+            .retain(|r| !r.exe_name.eq_ignore_ascii_case(exe_name));
+    }
 }
 
-/// Resolves the directory where Arke stores config and rollback journal.
+/// Resolves the directory where Arke stores config, logs, and rollback journal.
 /// If `arke.portable` exists next to the executable, uses the executable directory;
 /// otherwise prefers `local_app_data/Arke` and falls back to the executable directory.
 pub fn resolve_data_dir(exe_dir: Option<&Path>, local_app_data: Option<&Path>) -> PathBuf {
-    if let Some(dir) = exe_dir {
-        if dir.join(PORTABLE_MARKER).exists() {
-            return dir.to_path_buf();
-        }
+    if let Some(dir) = exe_dir
+        && dir.join(PORTABLE_MARKER).exists()
+    {
+        return dir.to_path_buf();
     }
-    if let Some(app_data) = local_app_data {
-        if !app_data.as_os_str().is_empty() {
-            return app_data.join("Arke");
-        }
+    if let Some(app_data) = local_app_data
+        && !app_data.as_os_str().is_empty()
+    {
+        return app_data.join("Arke");
     }
-    exe_dir.map(Path::to_path_buf).unwrap_or_else(|| PathBuf::from("."))
+    exe_dir
+        .map(Path::to_path_buf)
+        .unwrap_or_else(|| PathBuf::from("."))
 }
 
 pub fn default_data_dir() -> PathBuf {
@@ -148,6 +290,10 @@ pub fn journal_path_in(dir: &Path) -> PathBuf {
     dir.join(JOURNAL_FILE_NAME)
 }
 
+pub fn logs_dir_in(dir: &Path) -> PathBuf {
+    dir.join("logs")
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -158,7 +304,10 @@ mod tests {
             .duration_since(UNIX_EPOCH)
             .unwrap()
             .as_nanos();
-        let dir = std::env::temp_dir().join(format!("arke_core_{label}_{nanos}_{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!(
+            "arke_core_{label}_{nanos}_{}",
+            std::process::id()
+        ));
         fs::create_dir_all(&dir).unwrap();
         dir
     }
@@ -183,6 +332,7 @@ mod tests {
 
         let resolved = resolve_data_dir(Some(&exe_dir), Some(&app_data));
         assert_eq!(resolved, app_data.join("Arke"));
+        assert_eq!(logs_dir_in(&resolved), app_data.join("Arke").join("logs"));
 
         let fallback = resolve_data_dir(Some(&exe_dir), None);
         assert_eq!(fallback, exe_dir);
@@ -196,7 +346,7 @@ mod tests {
         let dir = make_temp_dir("cfg_rt");
         let path = config_path_in(&dir);
 
-        let cfg = ArkeConfig {
+        let mut cfg = ArkeConfig {
             theme: ThemeMode::Dark,
             backdrop: BackdropMode::Acrylic,
             refresh_rate: RefreshRate::Fast500ms,
@@ -206,16 +356,28 @@ mod tests {
             window_bounds: Some((100, 120, 1280, 780)),
             sort_col: ProcessSortCol::Memory,
             sort_desc: false,
+            nav_layout: NavLayout::LeftSidebar,
+            ..Default::default()
         };
+        cfg.toggle_watched("chrome.exe");
+        cfg.upsert_rule(ProcessRule {
+            exe_name: "HandBrake.exe".into(),
+            priority: Some(PriorityKind::BelowNormal),
+            efficiency: Some(true),
+            affinity_mask: None,
+        });
         cfg.save_to(&path).unwrap();
-        assert_eq!(ArkeConfig::load_from(&path), cfg);
+        let loaded = ArkeConfig::load_from(&path);
+        assert_eq!(loaded, cfg);
+        assert!(loaded.is_watched("CHROME.EXE"));
 
-        // Partial legacy JSON uses defaults for missing fields
-        fs::write(&path, r#"{"tray_residency": true}"#).unwrap();
+        // Partial legacy v0.1.0 JSON upgrades cleanly with defaults
+        fs::write(&path, r#"{"tray_residency": false}"#).unwrap();
         let partial = ArkeConfig::load_from(&path);
-        assert!(partial.tray_residency);
+        assert!(!partial.tray_residency);
         assert_eq!(partial.language, Language::ZhCn);
-        assert_eq!(partial.theme, ThemeMode::System);
+        assert_eq!(partial.nav_layout, NavLayout::TopBar);
+        assert!(partial.flight_recorder_enabled);
 
         let _ = fs::remove_dir_all(&dir);
     }

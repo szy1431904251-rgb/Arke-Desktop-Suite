@@ -69,6 +69,8 @@ pub struct ThemePalette {
     pub text_muted: Color,
     pub accent: Color,
     pub accent_hover: Color,
+    // Metric colors aligned with Ray-lea/Argus design guidelines:
+    // CPU cyan, Memory purple, Disk amber, Network green, GPU rose/magenta, Danger coral red
     pub cpu_color: Color,
     pub mem_color: Color,
     pub gpu_color: Color,
@@ -89,32 +91,32 @@ impl ThemePalette {
     pub const fn dark() -> Self {
         Self {
             is_dark: true,
-            window_tint: Color::from_rgba8(22, 24, 30, 148),
-            solid_bg: Color::from_rgb8(26, 28, 34),
-            card_bg: Color::from_rgba8(255, 255, 255, 14),
-            card_bg_hover: Color::from_rgba8(255, 255, 255, 24),
+            window_tint: Color::from_rgba8(20, 22, 28, 168),
+            solid_bg: Color::from_rgb8(24, 26, 32),
+            card_bg: Color::from_rgba8(255, 255, 255, 13),
+            card_bg_hover: Color::from_rgba8(255, 255, 255, 23),
             card_border: Color::from_rgba8(255, 255, 255, 22),
             sidebar_active: Color::from_rgba8(255, 255, 255, 18),
             row_hover: Color::from_rgba8(255, 255, 255, 14),
-            row_selected: Color::from_rgba8(96, 205, 255, 42),
+            row_selected: Color::from_rgba8(76, 194, 255, 42),
             text_primary: Color::from_rgba8(245, 247, 252, 248),
-            text_secondary: Color::from_rgba8(205, 212, 224, 212),
-            text_muted: Color::from_rgba8(152, 160, 176, 178),
-            accent: Color::from_rgb8(96, 205, 255),
-            accent_hover: Color::from_rgb8(130, 218, 255),
+            text_secondary: Color::from_rgba8(205, 212, 224, 215),
+            text_muted: Color::from_rgba8(152, 160, 176, 182),
+            accent: Color::from_rgb8(76, 194, 255),
+            accent_hover: Color::from_rgb8(122, 212, 255),
             cpu_color: Color::from_rgb8(76, 194, 255),
             mem_color: Color::from_rgb8(168, 130, 255),
-            gpu_color: Color::from_rgb8(74, 222, 128),
+            gpu_color: Color::from_rgb8(244, 114, 182),
             disk_color: Color::from_rgb8(251, 191, 36),
-            net_send_color: Color::from_rgb8(244, 114, 182),
-            net_recv_color: Color::from_rgb8(56, 189, 248),
-            success: Color::from_rgb8(74, 222, 128),
+            net_send_color: Color::from_rgb8(16, 185, 129),
+            net_recv_color: Color::from_rgb8(52, 211, 153),
+            success: Color::from_rgb8(52, 211, 153),
             warning: Color::from_rgb8(251, 191, 36),
             danger: Color::from_rgb8(248, 113, 113),
             divider: Color::from_rgba8(255, 255, 255, 20),
             scrollbar_thumb: Color::from_rgba8(255, 255, 255, 76),
-            input_bg: Color::from_rgba8(20, 22, 28, 160),
-            popup_bg: Color::from_rgba8(34, 36, 44, 242),
+            input_bg: Color::from_rgba8(18, 20, 26, 172),
+            popup_bg: Color::from_rgba8(32, 34, 42, 245),
             close_hover: Color::from_rgb8(196, 43, 28),
         }
     }
@@ -122,39 +124,38 @@ impl ThemePalette {
     pub const fn light() -> Self {
         Self {
             is_dark: false,
-            window_tint: Color::from_rgba8(243, 245, 250, 152),
+            window_tint: Color::from_rgba8(243, 245, 250, 168),
             solid_bg: Color::from_rgb8(243, 245, 250),
-            card_bg: Color::from_rgba8(255, 255, 255, 190),
-            card_bg_hover: Color::from_rgba8(255, 255, 255, 232),
-            card_border: Color::from_rgba8(0, 0, 0, 18),
-            sidebar_active: Color::from_rgba8(0, 0, 0, 14),
+            card_bg: Color::from_rgba8(255, 255, 255, 196),
+            card_bg_hover: Color::from_rgba8(255, 255, 255, 236),
+            card_border: Color::from_rgba8(0, 0, 0, 20),
+            sidebar_active: Color::from_rgba8(0, 0, 0, 15),
             row_hover: Color::from_rgba8(0, 0, 0, 10),
             row_selected: Color::from_rgba8(0, 103, 192, 34),
-            text_primary: Color::from_rgba8(22, 25, 32, 244),
-            text_secondary: Color::from_rgba8(68, 76, 90, 220),
-            text_muted: Color::from_rgba8(108, 118, 134, 196),
+            text_primary: Color::from_rgba8(22, 25, 32, 246),
+            text_secondary: Color::from_rgba8(68, 76, 90, 224),
+            text_muted: Color::from_rgba8(104, 114, 130, 204),
             accent: Color::from_rgb8(0, 103, 192),
             accent_hover: Color::from_rgb8(0, 120, 212),
             cpu_color: Color::from_rgb8(0, 120, 212),
             mem_color: Color::from_rgb8(124, 58, 237),
-            gpu_color: Color::from_rgb8(22, 163, 74),
+            gpu_color: Color::from_rgb8(219, 39, 119),
             disk_color: Color::from_rgb8(217, 119, 6),
-            net_send_color: Color::from_rgb8(219, 39, 119),
-            net_recv_color: Color::from_rgb8(2, 132, 199),
+            net_send_color: Color::from_rgb8(21, 128, 61),
+            net_recv_color: Color::from_rgb8(22, 163, 74),
             success: Color::from_rgb8(22, 163, 74),
             warning: Color::from_rgb8(217, 119, 6),
             danger: Color::from_rgb8(220, 38, 38),
-            divider: Color::from_rgba8(0, 0, 0, 16),
-            scrollbar_thumb: Color::from_rgba8(0, 0, 0, 68),
-            input_bg: Color::from_rgba8(255, 255, 255, 210),
-            popup_bg: Color::from_rgba8(250, 251, 254, 246),
+            divider: Color::from_rgba8(0, 0, 0, 18),
+            scrollbar_thumb: Color::from_rgba8(0, 0, 0, 70),
+            input_bg: Color::from_rgba8(255, 255, 255, 216),
+            popup_bg: Color::from_rgba8(250, 251, 254, 248),
             close_hover: Color::from_rgb8(196, 43, 28),
         }
     }
 
     pub fn with_accent(mut self, rgb: (u8, u8, u8)) -> Self {
         let base = Color::from_rgb8(rgb.0, rgb.1, rgb.2);
-        // Ensure legible contrast against dark/light Mica backgrounds
         let accent = if self.is_dark {
             base.lerp(Color::from_rgb8(255, 255, 255), 0.25)
         } else {
@@ -172,7 +173,12 @@ impl ThemePalette {
     }
 
     pub fn lerp(&self, target: &Self, t: f32) -> Self {
-        let t = t.clamp(0.0, 1.0);
+        if t <= 0.0 {
+            return *self;
+        }
+        if t >= 1.0 {
+            return *target;
+        }
         Self {
             is_dark: if t >= 0.5 { target.is_dark } else { self.is_dark },
             window_tint: self.window_tint.lerp(target.window_tint, t),

@@ -1,13 +1,14 @@
 use arke_core::{StartupItem, StartupScope};
+use arke_sys::journal::{OriginalValue, RollbackJournal};
 use std::ffi::OsStr;
 use std::fs;
 use std::os::windows::ffi::OsStrExt;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use windows::Win32::Foundation::{ERROR_ACCESS_DENIED, ERROR_NO_MORE_ITEMS, ERROR_SUCCESS};
 use windows::Win32::System::Registry::{
     HKEY, HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE, KEY_QUERY_VALUE, KEY_READ, KEY_SET_VALUE,
-    KEY_WRITE, REG_BINARY, REG_SZ, REG_VALUE_TYPE, RegCloseKey, RegCreateKeyExW, RegEnumValueW,
-    RegOpenKeyExW, RegQueryValueExW, RegSetValueExW,
+    KEY_WRITE, REG_BINARY, REG_SZ, REG_VALUE_TYPE, RegCloseKey, RegCreateKeyExW, RegDeleteValueW,
+    RegEnumKeyExW, RegEnumValueW, RegOpenKeyExW, RegQueryValueExW, RegSetValueExW,
 };
 use windows::core::{PCWSTR, PWSTR};
 
@@ -22,6 +23,40 @@ impl Drop for RegGuard {
 
 fn wide(s: &str) -> Vec<u16> {
     OsStr::new(s).encode_wide().chain(Some(0)).collect()
+}
+
+fn check_target_exists(cmd: &str) -> bool {
+    let trimmed = cmd.trim();
+    if trimmed.is_empty() {
+        return false;
+    }
+    let exe_str = if let Some(rest) = trimmed.strip_prefix('"') {
+        rest.split('"').next().unwrap_or("")
+    } else if let Some(idx) = trimmed.to_ascii_lowercase().find(".exe") {
+        &trimmed[..idx + 4]
+    } else {
+        trimmed.split_whitespace().next().unwrap_or(trimmed)
+    };
+    let expanded = expand_env_vars(exe_str);
+    if Path::new(&expanded).exists() {
+        return true;
+    }
+    // Single-token commands in PATH/System32 are considered valid
+    !expanded.contains('\\') && !expanded.contains('/')
+}
+
+fn expand_env_vars(s: &str) -> String {
+    let mut out = s.to_string();
+    for var in ["LOCALAPPDATA", "APPDATA", "ProgramFiles", "ProgramFiles(x86)", "SystemRoot", "WINDIR", "USERPROFILE"] {
+        if let Some(val) = std::env::var_os(var) {
+            let pat_lo = format!("%{}%", var.to_ascii_lowercase());
+            if out.to_ascii_lowercase().contains(&pat_lo) {
+                let start = out.to_ascii_lowercase().find(&pat_lo).unwrap();
+                out.replace_range(start..start + pat_lo.len(), &val.to_string_lossy());
+            }
+        }
+    }
+    out
 }
 
 pub fn enumerate_startup_items() -> Vec<StartupItem> {
@@ -51,7 +86,7 @@ pub fn enumerate_startup_items() -> Vec<StartupItem> {
         &mut items,
         HKEY_CURRENT_USER,
         r"Software\Microsoft\Windows\CurrentVersion\Run",
-        "HKCU\\...\\Run",
+        r"HKCU\...\Run",
         StartupScope::UserRegistry,
         false,
         false,
@@ -61,7 +96,7 @@ pub fn enumerate_startup_items() -> Vec<StartupItem> {
         &mut items,
         HKEY_CURRENT_USER,
         r"Software\Microsoft\Windows\CurrentVersion\RunOnce",
-        "HKCU\\...\\RunOnce",
+        r"HKCU\...\RunOnce",
         StartupScope::UserRegistry,
         false,
         true,
@@ -71,7 +106,7 @@ pub fn enumerate_startup_items() -> Vec<StartupItem> {
         &mut items,
         HKEY_LOCAL_MACHINE,
         r"SOFTWARE\Microsoft\Windows\CurrentVersion\Run",
-        "HKLM\\...\\Run",
+        r"HKLM\...\Run",
         StartupScope::MachineRegistry,
         false,
         false,
@@ -81,7 +116,7 @@ pub fn enumerate_startup_items() -> Vec<StartupItem> {
         &mut items,
         HKEY_LOCAL_MACHINE,
         r"SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\Run",
-        "HKLM\\WOW6432\\Run",
+        r"HKLM\WOW6432\Run",
         StartupScope::MachineRegistry,
         true,
         false,
@@ -97,8 +132,62 @@ pub fn enumerate_startup_items() -> Vec<StartupItem> {
         collect_folder(&mut items, &dir, StartupScope::MachineFolder, "公共启动文件夹", &approved_common_dir);
     }
 
+    collect_scheduled_tasks(&mut items);
+
     items.sort_by(|a, b| a.name.to_lowercase().cmp(&b.name.to_lowercase()));
     items
+}
+
+fn collect_scheduled_tasks(out: &mut Vec<StartupItem>) {
+    let sk = wide(r"SOFTWARE\Microsoft\Windows NT\CurrentVersion\Schedule\TaskCache\Tree");
+    let mut key = HKEY::default();
+    if unsafe { RegOpenKeyExW(HKEY_LOCAL_MACHINE, PCWSTR(sk.as_ptr()), Some(0), KEY_READ, &mut key) } != ERROR_SUCCESS {
+        return;
+    }
+    let _g = RegGuard(key);
+    let mut idx = 0u32;
+    loop {
+        let mut name_buf = [0u16; 260];
+        let mut name_len = name_buf.len() as u32;
+        let st = unsafe {
+            RegEnumKeyExW(
+                key,
+                idx,
+                Some(PWSTR(name_buf.as_mut_ptr())),
+                &mut name_len,
+                None,
+                None,
+                None,
+                None,
+            )
+        };
+        if st == ERROR_NO_MORE_ITEMS {
+            break;
+        }
+        idx += 1;
+        if st != ERROR_SUCCESS {
+            continue;
+        }
+        let name = String::from_utf16_lossy(&name_buf[..name_len as usize]);
+        if name.eq_ignore_ascii_case("Microsoft") || name.is_empty() {
+            continue;
+        }
+        out.push(StartupItem {
+            id: format!("task::{name}"),
+            name: name.clone(),
+            command: "Windows 计划任务 (Task Scheduler)".to_string(),
+            location: "计划任务".to_string(),
+            scope: StartupScope::ScheduledTask,
+            enabled: true,
+            raw_key_name: name,
+            is_wow64: false,
+            is_run_once: false,
+            target_exists: true,
+        });
+        if idx > 120 {
+            break;
+        }
+    }
 }
 
 fn read_approved_map(root: HKEY, subkey: &str) -> Vec<(String, bool)> {
@@ -136,7 +225,6 @@ fn read_approved_map(root: HKEY, subkey: &str) -> Vec<(String, bool)> {
             continue;
         }
         let name = String::from_utf16_lossy(&name_buf[..name_len as usize]);
-        // Windows StartupApproved: first byte 0x02 or 0x06 => enabled, 0x03 / odd => disabled
         let enabled = (data[0] & 0x01) == 0;
         out.push((name.to_lowercase(), enabled));
     }
@@ -191,7 +279,7 @@ fn collect_reg_run(
             break;
         }
         idx += 1;
-        if st != ERROR_SUCCESS || ty != REG_SZ.0 && ty != 2 /* REG_EXPAND_SZ */ {
+        if st != ERROR_SUCCESS || (ty != REG_SZ.0 && ty != 2) {
             continue;
         }
         let name = String::from_utf16_lossy(&name_buf[..name_len as usize]);
@@ -202,6 +290,7 @@ fn collect_reg_run(
         let trimmed = u16s.split(|&c| c == 0).next().unwrap_or(&[]);
         let cmd = String::from_utf16_lossy(trimmed);
         let enabled = lookup_approved(approved, &name);
+        let target_exists = check_target_exists(&cmd);
         out.push(StartupItem {
             id: format!("{location}::{name}"),
             name: name.clone(),
@@ -212,6 +301,7 @@ fn collect_reg_run(
             raw_key_name: name,
             is_wow64,
             is_run_once,
+            target_exists,
         });
     }
 }
@@ -246,11 +336,11 @@ fn collect_folder(
             raw_key_name: fname,
             is_wow64: false,
             is_run_once: false,
+            target_exists: true,
         });
     }
 }
 
-/// Toggles startup item using Windows' native non-destructive StartupApproved binary mask.
 pub fn set_startup_enabled(item: &StartupItem, enable: bool) -> Result<(), (String, bool)> {
     let (root, subkey) = match item.scope {
         StartupScope::UserRegistry => (
@@ -273,6 +363,9 @@ pub fn set_startup_enabled(item: &StartupItem, enable: bool) -> Result<(), (Stri
             HKEY_LOCAL_MACHINE,
             r"SOFTWARE\Microsoft\Windows\CurrentVersion\Explorer\StartupApproved\StartupFolder",
         ),
+        StartupScope::ScheduledTask => {
+            return Err(("计划任务请在系统“任务计划程序”中切换状态".into(), false));
+        }
     };
 
     let sk = wide(subkey);
@@ -316,9 +409,7 @@ pub fn set_startup_enabled(item: &StartupItem, enable: bool) -> Result<(), (Stri
     };
     mask[0] = if enable { 0x02 } else { 0x03 };
 
-    let res = unsafe {
-        RegSetValueExW(key, PCWSTR(vn.as_ptr()), Some(0), REG_BINARY, Some(&mask))
-    };
+    let res = unsafe { RegSetValueExW(key, PCWSTR(vn.as_ptr()), Some(0), REG_BINARY, Some(&mask)) };
     if res == ERROR_ACCESS_DENIED {
         return Err(("修改启动项状态需要管理员权限".to_string(), true));
     }
@@ -326,4 +417,62 @@ pub fn set_startup_enabled(item: &StartupItem, enable: bool) -> Result<(), (Stri
         return Err((format!("写入启动项状态失败: {res:?}"), false));
     }
     Ok(())
+}
+
+pub fn delete_startup_item(item: &StartupItem, journal_path: &Path) -> Result<(), (String, bool)> {
+    match item.scope {
+        StartupScope::UserRegistry | StartupScope::MachineRegistry => {
+            let (root, subkey, prefix) = match item.scope {
+                StartupScope::UserRegistry if item.is_run_once => (
+                    HKEY_CURRENT_USER,
+                    r"Software\Microsoft\Windows\CurrentVersion\RunOnce",
+                    "HKCU",
+                ),
+                StartupScope::UserRegistry => (
+                    HKEY_CURRENT_USER,
+                    r"Software\Microsoft\Windows\CurrentVersion\Run",
+                    "HKCU",
+                ),
+                StartupScope::MachineRegistry if item.is_wow64 => (
+                    HKEY_LOCAL_MACHINE,
+                    r"SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\Run",
+                    "HKLM",
+                ),
+                _ => (
+                    HKEY_LOCAL_MACHINE,
+                    r"SOFTWARE\Microsoft\Windows\CurrentVersion\Run",
+                    "HKLM",
+                ),
+            };
+            let mut journal = RollbackJournal::load(journal_path);
+            journal.record_if_absent(
+                "argus-startup",
+                format!(r"{prefix}\{subkey}"),
+                item.raw_key_name.clone(),
+                OriginalValue::RegSz(item.command.clone()),
+            );
+            let _ = journal.save(journal_path);
+
+            let sk = wide(subkey);
+            let mut key = HKEY::default();
+            let st = unsafe { RegOpenKeyExW(root, PCWSTR(sk.as_ptr()), Some(0), KEY_SET_VALUE, &mut key) };
+            if st == ERROR_ACCESS_DENIED {
+                return Err(("删除系统级启动项需要管理员权限".into(), true));
+            }
+            if st != ERROR_SUCCESS {
+                return Err((format!("打开注册表失败: {st:?}"), false));
+            }
+            let _g = RegGuard(key);
+            let vn = wide(&item.raw_key_name);
+            let del = unsafe { RegDeleteValueW(key, PCWSTR(vn.as_ptr())) };
+            if del != ERROR_SUCCESS {
+                return Err((format!("删除启动项失败: {del:?}"), false));
+            }
+            Ok(())
+        }
+        StartupScope::UserFolder | StartupScope::MachineFolder => {
+            fs::remove_file(&item.command).map_err(|e| (format!("删除启动项文件失败: {e}"), false))
+        }
+        StartupScope::ScheduledTask => Err(("请使用系统“任务计划程序”删除计划任务".into(), false)),
+    }
 }

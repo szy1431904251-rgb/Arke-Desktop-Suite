@@ -6,7 +6,6 @@ license.workspace = true
 
 [dependencies]
 arke-core = { path = "../arke-core" }
-arke-anim = { path = "../arke-anim" }
 
 [target.'cfg(windows)'.dependencies]
 arke-sys = { path = "../arke-sys" }

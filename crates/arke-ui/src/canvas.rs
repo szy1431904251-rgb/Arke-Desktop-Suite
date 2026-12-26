@@ -443,4 +443,150 @@ impl<'a> Canvas<'a> {
             1.5,
         );
     }
+
+    pub fn draw_badge(&self, rect: Rect, text: &str, fg: Color, bg: Color) {
+        self.fill_rounded_rect(rect, rect.h * 0.42, bg);
+        self.draw_text(text, rect, TextStyle::Caption, fg, TextAlign::Center);
+    }
+
+    /// Draws a historical telemetry waveform with diagonal hatch shading over `NoData` gaps.
+    #[allow(clippy::too_many_arguments)]
+    pub fn draw_history_waveform(
+        &self,
+        rect: Rect,
+        values: &[f32],
+        has_data: &[bool],
+        max_val: f32,
+        stroke: Color,
+        fill_top_alpha: f32,
+        grid_color: Color,
+        gap_color: Color,
+        stroke_width: f32,
+    ) {
+        if rect.w <= 8.0 || rect.h <= 8.0 || values.len() < 2 || values.len() != has_data.len() {
+            return;
+        }
+        self.push_clip(rect);
+        for i in 1..4 {
+            let gy = rect.y + rect.h * (i as f32 / 4.0);
+            self.draw_line(rect.x, gy, rect.right(), gy, grid_color, 1.0);
+        }
+        let n = values.len();
+        let step_x = rect.w / (n - 1) as f32;
+        let bottom = rect.bottom();
+        let usable_h = (rect.h - 4.0).max(1.0);
+
+        // Shade missing intervals
+        let mut i = 0;
+        while i < n {
+            if !has_data[i] {
+                let start_i = i;
+                while i < n && !has_data[i] {
+                    i += 1;
+                }
+                let gx = rect.x + start_i as f32 * step_x;
+                let gw = ((i - start_i) as f32 * step_x).max(2.0);
+                self.fill_rect(Rect::new(gx, rect.y, gw, rect.h), gap_color.with_alpha(0.10));
+            } else {
+                i += 1;
+            }
+        }
+
+        // Draw contiguous valid segments
+        let mut seg_start = 0;
+        while seg_start < n {
+            if !has_data[seg_start] {
+                seg_start += 1;
+                continue;
+            }
+            let mut seg_end = seg_start;
+            while seg_end + 1 < n && has_data[seg_end + 1] {
+                seg_end += 1;
+            }
+            if seg_end >= seg_start {
+                if fill_top_alpha > 0.005
+                    && seg_end > seg_start
+                    && let Ok(path) = unsafe { self.r.d2d_factory.CreatePathGeometry() }
+                    && let Ok(sink) = unsafe { path.Open() }
+                {
+                    let sx = rect.x + seg_start as f32 * step_x;
+                    let ex = rect.x + seg_end as f32 * step_x;
+                    unsafe {
+                        sink.BeginFigure(pt(sx, bottom), D2D1_FIGURE_BEGIN_FILLED);
+                        for k in seg_start..=seg_end {
+                            let x = rect.x + k as f32 * step_x;
+                            let v = (values[k] / max_val.max(0.001)).clamp(0.0, 1.0);
+                            sink.AddLine(pt(x, bottom - v * usable_h - 0.5));
+                        }
+                        sink.AddLine(pt(ex, bottom));
+                        sink.EndFigure(D2D1_FIGURE_END_CLOSED);
+                        let _ = sink.Close();
+                    }
+                    let stops = [
+                        D2D1_GRADIENT_STOP {
+                            position: 0.0,
+                            color: d2d_color(stroke.with_alpha(fill_top_alpha)),
+                        },
+                        D2D1_GRADIENT_STOP {
+                            position: 1.0,
+                            color: d2d_color(stroke.with_alpha(0.01)),
+                        },
+                    ];
+                    if let Ok(stop_col) = unsafe {
+                        ID2D1RenderTarget::CreateGradientStopCollection(
+                            &self.r.d2d_ctx,
+                            &stops,
+                            D2D1_GAMMA_2_2,
+                            D2D1_EXTEND_MODE_CLAMP,
+                        )
+                    } {
+                        let props = D2D1_LINEAR_GRADIENT_BRUSH_PROPERTIES {
+                            startPoint: pt(rect.x, rect.y),
+                            endPoint: pt(rect.x, bottom),
+                        };
+                        if let Ok(grad) = unsafe {
+                            self.r
+                                .d2d_ctx
+                                .CreateLinearGradientBrush(&props, None, &stop_col)
+                        } {
+                            unsafe {
+                                self.r.d2d_ctx.FillGeometry(&path, &grad, None);
+                            }
+                        }
+                    }
+                }
+                if seg_end > seg_start
+                    && let Ok(path) = unsafe { self.r.d2d_factory.CreatePathGeometry() }
+                    && let Ok(sink) = unsafe { path.Open() }
+                {
+                    let v0 = (values[seg_start] / max_val.max(0.001)).clamp(0.0, 1.0);
+                    unsafe {
+                        sink.BeginFigure(
+                            pt(rect.x + seg_start as f32 * step_x, bottom - v0 * usable_h - 0.5),
+                            D2D1_FIGURE_BEGIN_HOLLOW,
+                        );
+                        for k in (seg_start + 1)..=seg_end {
+                            let x = rect.x + k as f32 * step_x;
+                            let v = (values[k] / max_val.max(0.001)).clamp(0.0, 1.0);
+                            sink.AddLine(pt(x, bottom - v * usable_h - 0.5));
+                        }
+                        sink.EndFigure(D2D1_FIGURE_END_OPEN);
+                        let _ = sink.Close();
+                    }
+                    self.r.set_brush(stroke);
+                    unsafe {
+                        self.r
+                            .d2d_ctx
+                            .DrawGeometry(&path, &self.r.brush, stroke_width, None);
+                    }
+                } else {
+                    let x = rect.x + seg_start as f32 * step_x;
+                    let v = (values[seg_start] / max_val.max(0.001)).clamp(0.0, 1.0);
+                    self.fill_circle(x, bottom - v * usable_h - 0.5, 2.2, stroke);
+                }
+            }
+            seg_start = seg_end + 1;
+        }
+        self.pop_clip();
+    }
 }

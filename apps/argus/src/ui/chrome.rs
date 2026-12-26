@@ -1,42 +1,103 @@
 use crate::ui::{ArgusApp, Tab};
-use arke_core::{format_bytes, format_percent, tr};
+use arke_core::{NavLayout, RefreshRate, format_bytes, format_percent, tr};
 use arke_ui::{Canvas, Rect, TextAlign, TextStyle};
 
-pub const TITLEBAR_H: f32 = 46.0;
+pub const TOP_TITLEBAR_H: f32 = 44.0;
+pub const TOP_NAVBAR_H: f32 = 38.0;
 pub const FOOTER_H: f32 = 26.0;
 pub const WIN_BTN_W: f32 = 46.0;
 
-pub fn sidebar_width(win_w: f32) -> f32 {
-    if win_w < 880.0 { 58.0 } else { 196.0 }
+pub fn effective_layout(app: &ArgusApp) -> NavLayout {
+    app.config.nav_layout
 }
 
-pub fn content_rect(win_w: f32, win_h: f32) -> Rect {
-    let sb = sidebar_width(win_w);
-    Rect::new(sb, TITLEBAR_H, (win_w - sb).max(0.0), (win_h - TITLEBAR_H - FOOTER_H).max(0.0))
+pub fn sidebar_width(app: &ArgusApp, win_w: f32) -> f32 {
+    if effective_layout(app) == NavLayout::TopBar {
+        0.0
+    } else if app.config.nav_collapsed || win_w < 920.0 {
+        56.0
+    } else {
+        178.0
+    }
 }
 
-pub fn search_box_rect(win_w: f32) -> Rect {
-    let sb = sidebar_width(win_w);
-    let avail_w = (win_w - sb - WIN_BTN_W * 3.0 - 110.0).max(160.0);
-    let box_w = avail_w.min(360.0);
-    let x = ((win_w - box_w) * 0.5).max(sb + 10.0);
-    Rect::new(x, 8.0, box_w, 30.0)
+pub fn top_chrome_h(app: &ArgusApp) -> f32 {
+    if effective_layout(app) == NavLayout::TopBar {
+        TOP_TITLEBAR_H + TOP_NAVBAR_H
+    } else {
+        TOP_TITLEBAR_H
+    }
 }
 
-pub fn admin_pill_rect(win_w: f32) -> Rect {
-    let right_limit = win_w - WIN_BTN_W * 3.0 - 10.0;
-    Rect::new(right_limit - 82.0, 11.0, 74.0, 24.0)
+pub fn content_rect(app: &ArgusApp, win_w: f32, win_h: f32) -> Rect {
+    let sb = sidebar_width(app, win_w);
+    let top = top_chrome_h(app);
+    Rect::new(sb, top, (win_w - sb).max(0.0), (win_h - top - FOOTER_H).max(0.0))
 }
 
 pub fn win_btn_rect(win_w: f32, idx: usize) -> Rect {
-    // 0 = minimize, 1 = maximize, 2 = close
     let x = win_w - WIN_BTN_W * (3 - idx) as f32;
-    Rect::new(x, 0.0, WIN_BTN_W, TITLEBAR_H)
+    Rect::new(x, 0.0, WIN_BTN_W, TOP_TITLEBAR_H)
 }
 
-pub fn nav_item_rect(win_w: f32, idx: usize) -> Rect {
-    let sb = sidebar_width(win_w);
-    Rect::new(10.0, TITLEBAR_H + 12.0 + idx as f32 * 40.0, sb - 20.0, 34.0)
+pub fn more_btn_rect(win_w: f32) -> Rect {
+    Rect::new(win_w - WIN_BTN_W * 3.0 - 38.0, 8.0, 28.0, 28.0)
+}
+
+pub fn picker_btn_rect(win_w: f32) -> Rect {
+    Rect::new(win_w - WIN_BTN_W * 3.0 - 70.0, 8.0, 28.0, 28.0)
+}
+
+pub fn admin_pill_rect(win_w: f32) -> Rect {
+    Rect::new(win_w - WIN_BTN_W * 3.0 - 150.0, 10.0, 72.0, 24.0)
+}
+
+pub fn layout_toggle_rect(win_w: f32) -> Rect {
+    Rect::new(win_w - WIN_BTN_W * 3.0 - 184.0, 8.0, 28.0, 28.0)
+}
+
+pub fn search_box_rect(app: &ArgusApp, win_w: f32) -> Rect {
+    let left_floor = if effective_layout(app) == NavLayout::TopBar {
+        170.0
+    } else {
+        sidebar_width(app, win_w) + 12.0
+    };
+    let right_ceil = layout_toggle_rect(win_w).x - 12.0;
+    let avail = (right_ceil - left_floor).max(140.0);
+    let box_w = avail.min(340.0);
+    let x = left_floor + ((avail - box_w) * 0.5).max(0.0);
+    Rect::new(x, 8.0, box_w, 28.0)
+}
+
+pub fn nav_item_rect(app: &ArgusApp, win_w: f32, idx: usize) -> Rect {
+    if effective_layout(app) == NavLayout::TopBar {
+        let count = Tab::ALL.len() as f32;
+        let pad_x = 12.0;
+        let gap = 4.0;
+        let max_item_w = 96.0;
+        let item_w = ((win_w - pad_x * 2.0 - gap * (count - 1.0)) / count).clamp(52.0, max_item_w);
+        Rect::new(pad_x + idx as f32 * (item_w + gap), TOP_TITLEBAR_H + 5.0, item_w, 28.0)
+    } else {
+        let sb = sidebar_width(app, win_w);
+        Rect::new(8.0, TOP_TITLEBAR_H + 10.0 + idx as f32 * 36.0, sb - 16.0, 32.0)
+    }
+}
+
+pub fn collapse_btn_rect(app: &ArgusApp, win_w: f32) -> Option<Rect> {
+    if effective_layout(app) == NavLayout::LeftSidebar {
+        let sb = sidebar_width(app, win_w);
+        Some(Rect::new(8.0, app.win_h - FOOTER_H - 36.0, sb - 16.0, 28.0))
+    } else {
+        None
+    }
+}
+
+pub fn footer_rate_rect(win_w: f32, win_h: f32) -> Rect {
+    Rect::new(win_w - 230.0, win_h - FOOTER_H + 2.0, 92.0, FOOTER_H - 4.0)
+}
+
+pub fn footer_lag_btn_rect(win_w: f32, win_h: f32) -> Rect {
+    Rect::new(win_w - 132.0, win_h - FOOTER_H + 2.0, 120.0, FOOTER_H - 4.0)
 }
 
 pub fn render_chrome(app: &ArgusApp, canvas: &Canvas<'_>, maximized: bool) {
@@ -44,51 +105,64 @@ pub fn render_chrome(app: &ArgusApp, canvas: &Canvas<'_>, maximized: bool) {
     let h = canvas.height;
     let pal = &app.palette;
     let lang = app.config.language;
-    let sb_w = sidebar_width(w);
-    let compact = sb_w < 100.0;
+    let layout = effective_layout(app);
+    let sb_w = sidebar_width(app, w);
+    let top_h = top_chrome_h(app);
 
-    // Subtle sidebar rail separation
-    canvas.fill_rect(
-        Rect::new(0.0, 0.0, sb_w, h - FOOTER_H),
-        if pal.is_dark {
-            arke_core::Color::from_rgba8(0, 0, 0, 38)
-        } else {
-            arke_core::Color::from_rgba8(255, 255, 255, 65)
-        },
-    );
-    canvas.draw_line(sb_w, TITLEBAR_H, sb_w, h - FOOTER_H, pal.divider, 1.0);
-    canvas.draw_line(0.0, TITLEBAR_H, w, TITLEBAR_H, pal.divider, 1.0);
+    // Subtle navigation rail background
+    if layout == NavLayout::LeftSidebar {
+        canvas.fill_rect(
+            Rect::new(0.0, 0.0, sb_w, h - FOOTER_H),
+            if pal.is_dark {
+                arke_core::Color::from_rgba8(0, 0, 0, 38)
+            } else {
+                arke_core::Color::from_rgba8(255, 255, 255, 65)
+            },
+        );
+        canvas.draw_line(sb_w, TOP_TITLEBAR_H, sb_w, h - FOOTER_H, pal.divider, 1.0);
+    } else {
+        canvas.fill_rect(
+            Rect::new(0.0, TOP_TITLEBAR_H, w, TOP_NAVBAR_H),
+            if pal.is_dark {
+                arke_core::Color::from_rgba8(0, 0, 0, 28)
+            } else {
+                arke_core::Color::from_rgba8(255, 255, 255, 55)
+            },
+        );
+    }
+    canvas.draw_line(0.0, TOP_TITLEBAR_H, w, TOP_TITLEBAR_H, pal.divider, 1.0);
+    if layout == NavLayout::TopBar {
+        canvas.draw_line(0.0, top_h, w, top_h, pal.divider, 1.0);
+    }
     canvas.draw_line(0.0, h - FOOTER_H, w, h - FOOTER_H, pal.divider, 1.0);
 
-    // Logo + title in top-left
-    canvas.draw_argus_logo(26.0, TITLEBAR_H * 0.5, 24.0, pal.accent, pal);
-    if !compact {
+    // Logo + title
+    canvas.draw_argus_logo(24.0, TOP_TITLEBAR_H * 0.5, 22.0, pal.accent, pal);
+    let show_brand_text = layout == NavLayout::TopBar || sb_w > 100.0;
+    if show_brand_text {
         canvas.draw_text(
             "Argus",
-            Rect::new(46.0, 0.0, 62.0, TITLEBAR_H),
+            Rect::new(42.0, 0.0, 62.0, TOP_TITLEBAR_H),
             TextStyle::Title,
             pal.text_primary,
             TextAlign::Left,
         );
-        let badge = Rect::new(104.0, 14.0, 62.0, 18.0);
-        canvas.fill_rounded_rect(badge, 5.0, pal.accent.with_alpha(0.14));
-        canvas.draw_text(
-            tr(lang, "Arke 套件", "Arke Suite"),
-            badge,
-            TextStyle::Caption,
+        canvas.draw_badge(
+            Rect::new(100.0, 13.0, 56.0, 18.0),
+            "v1.0.0",
             pal.accent,
-            TextAlign::Center,
+            pal.accent.with_alpha(0.14),
         );
     }
 
-    // Centered search box
-    let sr = search_box_rect(w);
-    let search_hovered = sr.contains(app.mouse_x, app.mouse_y);
+    // Search box
+    let sr = search_box_rect(app, w);
+    let s_hover = sr.contains(app.mouse_x, app.mouse_y);
     canvas.fill_rounded_rect(
         sr,
         7.0,
         if app.search_focused {
-            pal.input_bg.with_alpha(if pal.is_dark { 0.85 } else { 0.98 })
+            pal.input_bg.with_alpha(if pal.is_dark { 0.90 } else { 0.98 })
         } else {
             pal.input_bg
         },
@@ -98,245 +172,220 @@ pub fn render_chrome(app: &ArgusApp, canvas: &Canvas<'_>, maximized: bool) {
         7.0,
         if app.search_focused {
             pal.accent
-        } else if search_hovered {
+        } else if s_hover {
             pal.text_muted.with_alpha(0.5)
         } else {
             pal.card_border
         },
         if app.search_focused { 1.4 } else { 1.0 },
     );
-    // Magnifying glass vector icon
-    let mx = sr.x + 15.0;
+    let mx = sr.x + 14.0;
     let my = sr.y + sr.h * 0.5 - 1.0;
-    canvas.stroke_circle(mx, my, 5.0, pal.text_muted, 1.4);
-    canvas.draw_line(mx + 3.8, my + 3.8, mx + 7.2, my + 7.2, pal.text_muted, 1.4);
+    canvas.stroke_circle(mx, my, 4.6, pal.text_muted, 1.3);
+    canvas.draw_line(mx + 3.4, my + 3.4, mx + 6.4, my + 6.4, pal.text_muted, 1.3);
 
-    let text_area = Rect::new(sr.x + 30.0, sr.y, sr.w - 58.0, sr.h);
+    let text_area = Rect::new(sr.x + 28.0, sr.y, sr.w - 38.0, sr.h);
     if app.search_query.is_empty() {
-        let placeholder = match app.active_tab {
+        let ph = match app.active_tab {
             Tab::Startup => tr(lang, "搜索启动项... (Ctrl+F)", "Search startup... (Ctrl+F)"),
-            Tab::Services => tr(lang, "搜索系统服务... (Ctrl+F)", "Search services... (Ctrl+F)"),
-            _ => tr(lang, "秒搜进程 / PID / 路径... (Ctrl+F)", "Filter process / PID / path... (Ctrl+F)"),
+            Tab::Services => tr(lang, "搜索服务 / PID...", "Search services / PID..."),
+            Tab::Connections => tr(lang, "搜索端口 / IP / 进程...", "Search port / IP / proc..."),
+            _ => tr(lang, "秒搜进程 / 窗口 / PID... (Ctrl+F)", "Filter proc / title / PID... (Ctrl+F)"),
         };
-        canvas.draw_text_ellipsis(placeholder, text_area, TextStyle::Body, pal.text_muted, TextAlign::Left);
+        canvas.draw_text_ellipsis(ph, text_area, TextStyle::Caption, pal.text_muted, TextAlign::Left);
     } else {
         canvas.draw_text_ellipsis(&app.search_query, text_area, TextStyle::Body, pal.text_primary, TextAlign::Left);
-        if app.search_focused {
+        if app.search_focused && app.caret_visible() {
             let tw = canvas.measure_text_width(&app.search_query, TextStyle::Body);
-            let cx = (text_area.x + tw + 1.5).min(text_area.right() - 2.0);
-            if app.caret_visible() {
-                canvas.draw_line(cx, sr.y + 7.0, cx, sr.bottom() - 7.0, pal.accent, 1.5);
-            }
+            let cx = (text_area.x + tw + 1.0).min(text_area.right() - 2.0);
+            canvas.draw_line(cx, sr.y + 6.0, cx, sr.bottom() - 6.0, pal.accent, 1.4);
         }
-        // Clear '×' button
-        let clear_r = Rect::new(sr.right() - 26.0, sr.y + 4.0, 22.0, 22.0);
-        if clear_r.contains(app.mouse_x, app.mouse_y) {
-            canvas.fill_rounded_rect(clear_r, 5.0, pal.row_hover);
-        }
-        let ccx = clear_r.x + 11.0;
-        let ccy = clear_r.y + 11.0;
-        canvas.draw_line(ccx - 4.0, ccy - 4.0, ccx + 4.0, ccy + 4.0, pal.text_secondary, 1.3);
-        canvas.draw_line(ccx + 4.0, ccy - 4.0, ccx - 4.0, ccy + 4.0, pal.text_secondary, 1.3);
     }
 
-    // Admin pill
+    // Header utility controls: Layout Toggle, Admin Pill, Window Picker (⊕), More Menu (⋯)
+    let lt = layout_toggle_rect(w);
+    let lt_h = lt.contains(app.mouse_x, app.mouse_y);
+    if lt_h {
+        canvas.fill_rounded_rect(lt, 6.0, pal.row_hover);
+    }
+    canvas.draw_text(
+        if layout == NavLayout::TopBar { "◫" } else { "⬓" },
+        lt,
+        TextStyle::Body,
+        if lt_h { pal.accent } else { pal.text_secondary },
+        TextAlign::Center,
+    );
+
     let ap = admin_pill_rect(w);
-    if ap.x > sr.right() + 6.0 {
-        let hovered = ap.contains(app.mouse_x, app.mouse_y);
-        let (pill_bg, pill_fg, pill_txt) = if app.is_elevated {
-            (
-                pal.success.with_alpha(0.16),
-                pal.success,
-                tr(lang, "管理员", "Admin"),
-            )
-        } else {
-            (
-                if hovered { pal.warning.with_alpha(0.24) } else { pal.card_bg },
-                pal.warning,
-                tr(lang, "点击提权", "Elevate"),
-            )
-        };
-        canvas.fill_rounded_rect(ap, 6.0, pill_bg);
-        canvas.stroke_rounded_rect(ap, 6.0, pill_fg.with_alpha(0.35), 1.0);
-        canvas.draw_text(pill_txt, ap, TextStyle::Caption, pill_fg, TextAlign::Center);
-    }
+    let ap_h = ap.contains(app.mouse_x, app.mouse_y);
+    let (ap_lbl, ap_col) = if app.is_elevated {
+        (tr(lang, "管理员", "Admin"), pal.success)
+    } else {
+        (tr(lang, "普通权限", "Elevate"), pal.warning)
+    };
+    canvas.fill_rounded_rect(ap, 12.0, ap_col.with_alpha(if ap_h { 0.24 } else { 0.14 }));
+    canvas.stroke_rounded_rect(ap, 12.0, ap_col.with_alpha(0.45), 1.0);
+    canvas.draw_text(ap_lbl, ap, TextStyle::Caption, ap_col, TextAlign::Center);
 
-    // Window control buttons (Min / Max / Close)
+    let pk = picker_btn_rect(w);
+    let pk_active = app.window_picker_active;
+    let pk_h = pk.contains(app.mouse_x, app.mouse_y);
+    if pk_active || pk_h {
+        canvas.fill_rounded_rect(pk, 6.0, if pk_active { pal.accent.with_alpha(0.24) } else { pal.row_hover });
+    }
+    canvas.draw_text("⊕", pk, TextStyle::Body, if pk_active { pal.accent } else { pal.text_primary }, TextAlign::Center);
+
+    let mb = more_btn_rect(w);
+    let mb_h = mb.contains(app.mouse_x, app.mouse_y) || app.more_menu_open;
+    if mb_h {
+        canvas.fill_rounded_rect(mb, 6.0, pal.row_hover);
+    }
+    canvas.draw_text("⋯", mb, TextStyle::Heading, pal.text_primary, TextAlign::Center);
+
+    // Window caption buttons (minimize, maximize, close)
     for idx in 0..3 {
         let br = win_btn_rect(w, idx);
         let hovered = br.contains(app.mouse_x, app.mouse_y);
         if hovered {
-            let bg = if idx == 2 { pal.close_hover } else { pal.row_hover };
-            canvas.fill_rect(br, bg);
+            canvas.fill_rect(
+                br,
+                if idx == 2 { pal.close_hover } else { pal.row_hover },
+            );
         }
-        let fg = if hovered && idx == 2 {
+        let fg = if idx == 2 && hovered {
             arke_core::Color::from_rgb8(255, 255, 255)
         } else {
-            pal.text_primary
+            pal.text_secondary
         };
-        let cx = br.x + br.w * 0.5;
-        let cy = br.y + br.h * 0.5;
-        match idx {
-            0 => canvas.draw_line(cx - 5.0, cy, cx + 5.0, cy, fg, 1.2),
-            1 => {
-                if maximized {
-                    canvas.stroke_rounded_rect(Rect::new(cx - 4.0, cy - 3.0, 8.0, 8.0), 1.0, fg, 1.1);
-                    canvas.draw_line(cx - 2.0, cy - 5.0, cx + 6.0, cy - 5.0, fg, 1.1);
-                    canvas.draw_line(cx + 6.0, cy - 5.0, cx + 6.0, cy + 3.0, fg, 1.1);
-                } else {
-                    canvas.stroke_rounded_rect(Rect::new(cx - 5.0, cy - 5.0, 10.0, 10.0), 1.0, fg, 1.1);
-                }
-            }
-            _ => {
-                canvas.draw_line(cx - 4.5, cy - 4.5, cx + 4.5, cy + 4.5, fg, 1.2);
-                canvas.draw_line(cx + 4.5, cy - 4.5, cx - 4.5, cy + 4.5, fg, 1.2);
-            }
-        }
+        let glyph = match idx {
+            0 => "—",
+            1 => if maximized { "❐" } else { "□" },
+            _ => "×",
+        };
+        canvas.draw_text(glyph, br, TextStyle::Body, fg, TextAlign::Center);
     }
 
-    // Navigation rail items with spring-animated sliding active pill
-    let tabs = [
-        (Tab::Processes, tr(lang, "进程", "Processes")),
-        (Tab::Performance, tr(lang, "性能", "Performance")),
-        (Tab::Startup, tr(lang, "启动项", "Startup")),
-        (Tab::Services, tr(lang, "服务", "Services")),
-        (Tab::Settings, tr(lang, "设置", "Settings")),
-    ];
+    // Animated navigation pill indicator
+    if layout == NavLayout::TopBar {
+        let base = nav_item_rect(app, w, 0);
+        let px = app.nav_pill_pos.value;
+        let pill = Rect::new(px, base.y, base.w, base.h);
+        canvas.fill_rounded_rect(pill, 7.0, pal.sidebar_active);
+        canvas.fill_rounded_rect(
+            Rect::new(px + base.w * 0.28, base.bottom() - 2.5, base.w * 0.44, 2.5),
+            1.5,
+            pal.accent,
+        );
+    } else {
+        let base = nav_item_rect(app, w, 0);
+        let py = app.nav_pill_pos.value;
+        let pill = Rect::new(base.x, py, base.w, base.h);
+        canvas.fill_rounded_rect(pill, 7.0, pal.sidebar_active);
+        canvas.fill_rounded_rect(Rect::new(base.x + 2.0, py + 8.0, 3.0, base.h - 16.0), 1.5, pal.accent);
+    }
 
-    // Active background plate glides with spring
-    let pill_y = TITLEBAR_H + 12.0 + app.nav_pill_y.value * 40.0;
-    let active_bg = Rect::new(10.0, pill_y, sb_w - 20.0, 34.0);
-    canvas.fill_rounded_rect(active_bg, 7.0, pal.sidebar_active);
-    // Accent indicator bar on left edge
-    canvas.fill_rounded_rect(
-        Rect::new(12.0, pill_y + 8.0, 3.2, 18.0),
-        1.6,
-        pal.accent,
-    );
-
-    for (idx, (tab, label)) in tabs.iter().enumerate() {
-        let ir = nav_item_rect(w, idx);
-        let active = app.active_tab == *tab;
-        let hovered = ir.contains(app.mouse_x, app.mouse_y);
+    let compact_sidebar = layout == NavLayout::LeftSidebar && sb_w < 100.0;
+    for (idx, tab) in Tab::ALL.iter().enumerate() {
+        let r = nav_item_rect(app, w, idx);
+        let active = *tab == app.active_tab;
+        let hovered = r.contains(app.mouse_x, app.mouse_y);
         if hovered && !active {
-            canvas.fill_rounded_rect(ir, 7.0, pal.row_hover);
+            canvas.fill_rounded_rect(r, 7.0, pal.row_hover);
         }
-        let icon_color = if active { pal.accent } else { pal.text_secondary };
-        let txt_color = if active { pal.text_primary } else { pal.text_secondary };
-        draw_nav_icon(canvas, *tab, ir.x + (if compact { ir.w * 0.5 } else { 20.0 }), ir.y + 17.0, icon_color);
-        if !compact {
+        let col = if active { pal.text_primary } else { pal.text_secondary };
+        if compact_sidebar {
+            canvas.draw_text(tab.glyph(), r, TextStyle::Body, if active { pal.accent } else { col }, TextAlign::Center);
+        } else if layout == NavLayout::TopBar {
+            let lbl = if r.w < 74.0 {
+                tab.label(lang)
+            } else {
+                tab.short_with_glyph(lang)
+            };
+            canvas.draw_text_ellipsis(
+                lbl,
+                r.inset(4.0, 0.0),
+                if active { TextStyle::BodyMedium } else { TextStyle::Caption },
+                if active { pal.accent.lerp(pal.text_primary, 0.4) } else { col },
+                TextAlign::Center,
+            );
+        } else {
             canvas.draw_text(
-                label,
-                Rect::new(ir.x + 38.0, ir.y, ir.w - 46.0, ir.h),
+                tab.glyph(),
+                Rect::new(r.x + 10.0, r.y, 20.0, r.h),
+                TextStyle::Body,
+                if active { pal.accent } else { col },
+                TextAlign::Center,
+            );
+            canvas.draw_text_ellipsis(
+                tab.label(lang),
+                Rect::new(r.x + 34.0, r.y, r.w - 40.0, r.h),
                 if active { TextStyle::BodyMedium } else { TextStyle::Body },
-                txt_color,
+                col,
                 TextAlign::Left,
             );
         }
     }
 
-    // Mini live CPU/RAM card at bottom of sidebar
-    if !compact && h > 390.0 {
-        let card = Rect::new(12.0, h - FOOTER_H - 92.0, sb_w - 24.0, 80.0);
-        canvas.fill_rounded_rect(card, 9.0, pal.card_bg);
-        canvas.stroke_rounded_rect(card, 9.0, pal.card_border, 1.0);
-
-        let cpu_pct = app.perf.cpu.total_percent;
-        let mem_pct = app.perf.memory.usage_percent;
-
-        canvas.draw_text("CPU", Rect::new(card.x + 12.0, card.y + 10.0, 50.0, 16.0), TextStyle::Caption, pal.text_muted, TextAlign::Left);
-        canvas.draw_text(&format_percent(cpu_pct), Rect::new(card.right() - 56.0, card.y + 10.0, 44.0, 16.0), TextStyle::MonoSmall, pal.cpu_color, TextAlign::Right);
-        canvas.draw_progress_bar(
-            Rect::new(card.x + 12.0, card.y + 30.0, card.w - 24.0, 5.0),
-            cpu_pct / 100.0,
-            pal.divider,
-            pal.cpu_color,
-            2.5,
-        );
-
-        canvas.draw_text(tr(lang, "内存", "RAM"), Rect::new(card.x + 12.0, card.y + 44.0, 50.0, 16.0), TextStyle::Caption, pal.text_muted, TextAlign::Left);
-        canvas.draw_text(&format_percent(mem_pct), Rect::new(card.right() - 56.0, card.y + 44.0, 44.0, 16.0), TextStyle::MonoSmall, pal.mem_color, TextAlign::Right);
-        canvas.draw_progress_bar(
-            Rect::new(card.x + 12.0, card.y + 64.0, card.w - 24.0, 5.0),
-            mem_pct / 100.0,
-            pal.divider,
-            pal.mem_color,
-            2.5,
+    if let Some(cb) = collapse_btn_rect(app, w) {
+        let h = cb.contains(app.mouse_x, app.mouse_y);
+        if h {
+            canvas.fill_rounded_rect(cb, 6.0, pal.row_hover);
+        }
+        canvas.draw_text(
+            if app.config.nav_collapsed { "»" } else { tr(lang, "« 收起导航", "« Collapse") },
+            cb,
+            TextStyle::Caption,
+            pal.text_muted,
+            TextAlign::Center,
         );
     }
 
-    // Footer status bar with Argus self-metrics
+    // Footer status bar
     let fy = h - FOOTER_H;
-    let proc_summary = format!(
-        "{}: {}   CPU: {}   {}: {} / {}",
+    let status_txt = format!(
+        "{} {} · {} {} · CPU {} · RAM {} · {} {:.0}ms · {} {} · {:.1}ms · {:.0} FPS",
         tr(lang, "进程", "Procs"),
-        app.processes.len(),
+        app.perf.cpu.process_count,
+        tr(lang, "异常", "Events"),
+        app.anomaly_count,
         format_percent(app.perf.cpu.total_percent),
-        tr(lang, "内存", "RAM"),
-        format_bytes(app.perf.memory.used_bytes),
-        format_bytes(app.perf.memory.total_bytes),
+        format_percent(app.perf.memory.usage_percent),
+        tr(lang, "首帧", "1st"),
+        app.first_frame_ms,
+        tr(lang, "自身", "Self"),
+        format_bytes(app.perf.self_memory_bytes),
+        app.last_sample_ms,
+        app.clock.smoothed_fps(),
     );
     canvas.draw_text_ellipsis(
-        &proc_summary,
-        Rect::new(14.0, fy, (w * 0.56).max(200.0), FOOTER_H),
-        TextStyle::Caption,
+        &status_txt,
+        Rect::new(12.0, fy, (w - 250.0).max(120.0), FOOTER_H),
+        TextStyle::MonoSmall,
         pal.text_muted,
         TextAlign::Left,
     );
 
-    let self_mb = app.perf.self_memory_bytes as f64 / (1024.0 * 1024.0);
-    let fps = app.clock.smoothed_fps();
-    let fps_str = if fps > 1.0 && app.clock.any_active() {
-        format!("{fps:.0} FPS")
-    } else {
-        tr(lang, "空闲 0%", "Idle 0%").to_string()
+    let rr = footer_rate_rect(w, h);
+    let r_hov = rr.contains(app.mouse_x, app.mouse_y);
+    let (r_lbl, r_col) = match app.config.refresh_rate {
+        RefreshRate::Fast500ms => (tr(lang, "↻ 0.5秒", "↻ 0.5s"), pal.accent),
+        RefreshRate::Normal1000ms => (tr(lang, "↻ 1秒", "↻ 1s"), pal.text_secondary),
+        RefreshRate::Slow2000ms => (tr(lang, "↻ 2秒", "↻ 2s"), pal.text_secondary),
+        RefreshRate::Paused => (tr(lang, "⏸ 已暂停", "⏸ Paused"), pal.warning),
     };
-    let self_metrics = format!(
-        "{} {:.0}ms · {} {:.1} MB · {} {:.1}ms · {}",
-        tr(lang, "首帧", "Boot"),
-        app.first_frame_ms,
-        tr(lang, "自身", "Self"),
-        self_mb,
-        tr(lang, "采样", "Poll"),
-        app.last_sample_ms,
-        fps_str
-    );
-    canvas.draw_text_ellipsis(
-        &self_metrics,
-        Rect::new(w * 0.45, fy, w * 0.55 - 14.0, FOOTER_H),
-        TextStyle::MonoSmall,
-        pal.text_muted,
-        TextAlign::Right,
-    );
-}
-
-fn draw_nav_icon(canvas: &Canvas<'_>, tab: Tab, cx: f32, cy: f32, c: arke_core::Color) {
-    match tab {
-        Tab::Processes => {
-            canvas.stroke_rounded_rect(Rect::new(cx - 7.0, cy - 6.0, 14.0, 12.0), 2.5, c, 1.3);
-            canvas.draw_line(cx - 4.0, cy - 2.0, cx + 4.0, cy - 2.0, c, 1.3);
-            canvas.draw_line(cx - 4.0, cy + 2.0, cx + 2.0, cy + 2.0, c, 1.3);
-        }
-        Tab::Performance => {
-            canvas.stroke_rounded_rect(Rect::new(cx - 7.0, cy - 6.0, 14.0, 12.0), 2.5, c, 1.3);
-            canvas.draw_line(cx - 5.0, cy + 2.0, cx - 2.0, cy - 2.0, c, 1.3);
-            canvas.draw_line(cx - 2.0, cy - 2.0, cx + 1.0, cy + 3.0, c, 1.3);
-            canvas.draw_line(cx + 1.0, cy + 3.0, cx + 5.0, cy - 3.0, c, 1.3);
-        }
-        Tab::Startup => {
-            canvas.stroke_circle(cx, cy, 6.2, c, 1.3);
-            canvas.draw_line(cx, cy, cx, cy - 3.6, c, 1.3);
-            canvas.draw_line(cx, cy, cx + 3.0, cy + 1.2, c, 1.3);
-        }
-        Tab::Services => {
-            canvas.stroke_rounded_rect(Rect::new(cx - 6.5, cy - 6.0, 13.0, 5.0), 1.5, c, 1.3);
-            canvas.stroke_rounded_rect(Rect::new(cx - 6.5, cy + 1.0, 13.0, 5.0), 1.5, c, 1.3);
-            canvas.fill_circle(cx - 3.0, cy - 3.5, 1.0, c);
-            canvas.fill_circle(cx - 3.0, cy + 3.5, 1.0, c);
-        }
-        Tab::Settings => {
-            canvas.stroke_circle(cx, cy, 5.8, c, 1.3);
-            canvas.stroke_circle(cx, cy, 2.3, c, 1.3);
-        }
+    if r_hov {
+        canvas.fill_rounded_rect(rr, 5.0, pal.row_hover);
     }
+    canvas.draw_text(r_lbl, rr, TextStyle::Caption, r_col, TextAlign::Center);
+
+    let lr = footer_lag_btn_rect(w, h);
+    let l_hov = lr.contains(app.mouse_x, app.mouse_y);
+    canvas.fill_rounded_rect(lr, 5.0, pal.warning.with_alpha(if l_hov { 0.25 } else { 0.14 }));
+    canvas.draw_text(
+        tr(lang, "⚡ 标记刚才卡顿", "⚡ Mark Lag"),
+        lr,
+        TextStyle::Caption,
+        pal.warning,
+        TextAlign::Center,
+    );
 }

@@ -1,23 +1,31 @@
-use arke_core::{CpuStats, DiskStats, DriveSpace, GpuAdapterStats, MemoryStats, NetworkStats, PerfSnapshot};
+use crate::collector::disk_smart;
+use arke_core::{
+    CpuStats, DiskStats, DriveSpace, GpuAdapterStats, MemoryStats, NetworkStats, PerfSnapshot,
+    PhysicalDiskHealth,
+};
 use std::ffi::{OsStr, c_void};
 use std::os::windows::ffi::OsStrExt;
 use std::time::Instant;
 use windows::Win32::Graphics::Dxgi::{CreateDXGIFactory1, DXGI_ADAPTER_FLAG_SOFTWARE, IDXGIFactory1};
-use windows::Win32::NetworkManagement::IpHelper::{
-    FreeMibTable, GetIfTable2, MIB_IF_TABLE2,
-};
+use windows::Win32::NetworkManagement::IpHelper::{FreeMibTable, GetIfTable2, MIB_IF_TABLE2};
 use windows::Win32::NetworkManagement::Ndis::IfOperStatusUp;
-use windows::Win32::Storage::FileSystem::{GetDiskFreeSpaceExW, GetLogicalDriveStringsW, GetVolumeInformationW};
+use windows::Win32::Storage::FileSystem::{
+    GetDiskFreeSpaceExW, GetLogicalDriveStringsW, GetVolumeInformationW,
+};
 use windows::Win32::System::LibraryLoader::{GetModuleHandleW, GetProcAddress};
 use windows::Win32::System::Performance::{
-    PDH_FMT_COUNTERVALUE, PDH_FMT_DOUBLE, PDH_HCOUNTER, PDH_HQUERY, PdhAddEnglishCounterW,
-    PdhCloseQuery, PdhCollectQueryData, PdhGetFormattedCounterArrayW, PdhGetFormattedCounterValue,
-    PdhOpenQueryW, PDH_FMT_COUNTERVALUE_ITEM_W,
+    PDH_FMT_COUNTERVALUE, PDH_FMT_COUNTERVALUE_ITEM_W, PDH_FMT_DOUBLE, PDH_HCOUNTER, PDH_HQUERY,
+    PdhAddEnglishCounterW, PdhCloseQuery, PdhCollectQueryData, PdhGetFormattedCounterArrayW,
+    PdhGetFormattedCounterValue, PdhOpenQueryW,
 };
+use windows::Win32::System::Power::{GetSystemPowerStatus, SYSTEM_POWER_STATUS};
 use windows::Win32::System::ProcessStatus::{
-    K32GetPerformanceInfo, K32GetProcessMemoryInfo, PERFORMANCE_INFORMATION, PROCESS_MEMORY_COUNTERS,
+    K32GetPerformanceInfo, K32GetProcessMemoryInfo, PERFORMANCE_INFORMATION,
+    PROCESS_MEMORY_COUNTERS,
 };
-use windows::Win32::System::Registry::{HKEY_LOCAL_MACHINE, KEY_READ, RegCloseKey, RegOpenKeyExW, RegQueryValueExW};
+use windows::Win32::System::Registry::{
+    HKEY_LOCAL_MACHINE, KEY_READ, RegCloseKey, RegOpenKeyExW, RegQueryValueExW,
+};
 use windows::Win32::System::SystemInformation::{
     GetSystemInfo, GetTickCount64, GlobalMemoryStatusEx, MEMORYSTATUSEX, SYSTEM_INFO,
 };
@@ -74,7 +82,9 @@ pub struct PerfCollector {
     prev_net_recv: u64,
     prev_net_time: Instant,
     cached_drives: Vec<DriveSpace>,
+    cached_physical: Vec<PhysicalDiskHealth>,
     last_drive_refresh: Instant,
+    last_smart_refresh: Instant,
 }
 
 impl PerfCollector {
@@ -94,7 +104,6 @@ impl PerfCollector {
         let logical_cores = si.dwNumberOfProcessors.max(1) as usize;
         let (cpu_model, base_mhz) = read_cpu_registry_info();
         let (gpu_name, gpu_vram_total, gpu_shared_total) = detect_primary_gpu();
-
         let (pdh_query, c_disk_time, c_disk_read, c_disk_write, c_gpu_util, c_gpu_mem) = init_pdh();
 
         Self {
@@ -117,13 +126,27 @@ impl PerfCollector {
             prev_net_recv: 0,
             prev_net_time: Instant::now(),
             cached_drives: enumerate_drives(),
+            cached_physical: Vec::new(), // loaded lazily / after first frame
             last_drive_refresh: Instant::now(),
+            last_smart_refresh: Instant::now() - std::time::Duration::from_secs(120),
         }
     }
 
-    pub fn sample(&mut self, proc_count: u32, thread_count: u32, handle_count: u32) -> PerfSnapshot {
+    pub fn refresh_smart(&mut self) {
+        self.cached_physical = disk_smart::probe_physical_disks();
+        self.last_smart_refresh = Instant::now();
+    }
+
+    pub fn sample(
+        &mut self,
+        proc_count: u32,
+        thread_count: u32,
+        handle_count: u32,
+        hard_faults_per_sec: u32,
+    ) -> PerfSnapshot {
         let cpu = self.sample_cpu(proc_count, thread_count, handle_count);
-        let memory = sample_memory();
+        let mut memory = sample_memory();
+        memory.hard_faults_per_sec = hard_faults_per_sec;
 
         let mut disk_active = 0.0f32;
         let mut disk_read = 0.0f64;
@@ -151,6 +174,9 @@ impl PerfCollector {
             self.cached_drives = enumerate_drives();
             self.last_drive_refresh = Instant::now();
         }
+        if self.cached_physical.is_empty() && self.last_smart_refresh.elapsed().as_secs() >= 60 {
+            self.refresh_smart();
+        }
 
         let network = self.sample_network();
 
@@ -169,6 +195,7 @@ impl PerfCollector {
                 read_bps: disk_read,
                 write_bps: disk_write,
                 drives: self.cached_drives.clone(),
+                physical_disks: self.cached_physical.clone(),
             },
             network,
             self_memory_bytes: 0,
@@ -198,7 +225,6 @@ impl PerfCollector {
                         let d_idle = (cur[i].idle_time - self.prev_cpu[i].idle_time).max(0) as f64;
                         let d_kernel = (cur[i].kernel_time - self.prev_cpu[i].kernel_time).max(0) as f64;
                         let d_user = (cur[i].user_time - self.prev_cpu[i].user_time).max(0) as f64;
-                        // kernel_time includes idle_time on Windows
                         let total = (d_kernel + d_user).max(1.0);
                         let busy = ((total - d_idle) / total * 100.0).clamp(0.0, 100.0) as f32;
                         per_core[i] = busy;
@@ -211,6 +237,23 @@ impl PerfCollector {
         }
 
         let uptime_secs = unsafe { GetTickCount64() / 1000 };
+        let mut pwr = SYSTEM_POWER_STATUS::default();
+        let (on_ac_power, battery_pct) = if unsafe { GetSystemPowerStatus(&mut pwr) }.is_ok() {
+            let ac = match pwr.ACLineStatus {
+                0 => Some(false),
+                1 => Some(true),
+                _ => None,
+            };
+            let bat = if pwr.BatteryLifePercent <= 100 {
+                Some(pwr.BatteryLifePercent)
+            } else {
+                None
+            };
+            (ac, bat)
+        } else {
+            (None, None)
+        };
+
         CpuStats {
             model_name: self.cpu_model.clone(),
             total_percent,
@@ -221,6 +264,8 @@ impl PerfCollector {
             process_count: proc_count,
             thread_count,
             handle_count,
+            on_ac_power,
+            battery_pct,
         }
     }
 
@@ -245,7 +290,6 @@ impl PerfCollector {
             let base = (*table_ptr).Table.as_ptr();
             for i in 0..count {
                 let row = &*base.add(i);
-                // Filter operational Ethernet (6) / Wi-Fi (71), exclude loopback (24) & filter drivers
                 if row.OperStatus != IfOperStatusUp {
                     continue;
                 }
@@ -253,7 +297,7 @@ impl PerfCollector {
                     continue;
                 }
                 if row.InterfaceAndOperStatusFlags._bitfield & 0x01 == 0 {
-                    continue; // not hardware interface
+                    continue;
                 }
                 connected = true;
                 total_send = total_send.saturating_add(row.OutOctets);
@@ -343,6 +387,7 @@ fn sample_memory() -> MemoryStats {
         paged_pool_bytes: if has_pi { pi.KernelPaged as u64 * page } else { 0 },
         non_paged_pool_bytes: if has_pi { pi.KernelNonpaged as u64 * page } else { 0 },
         usage_percent: pct,
+        hard_faults_per_sec: 0,
     }
 }
 
@@ -362,7 +407,6 @@ fn init_pdh() -> (
     let add = |path: &str| -> PDH_HCOUNTER {
         let wide: Vec<u16> = OsStr::new(path).encode_wide().chain(Some(0)).collect();
         let mut counter = PDH_HCOUNTER::default();
-        // Always use English counter names so Chinese Windows works identically!
         let _ = unsafe { PdhAddEnglishCounterW(query, PCWSTR(wide.as_ptr()), 0, &mut counter) };
         counter
     };

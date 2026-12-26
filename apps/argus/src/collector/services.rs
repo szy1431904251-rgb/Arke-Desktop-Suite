@@ -2,13 +2,16 @@ use arke_core::{ServiceItem, ServiceStartType, ServiceState};
 use std::ffi::OsStr;
 use std::os::windows::ffi::OsStrExt;
 use windows::Win32::Foundation::{ERROR_ACCESS_DENIED, ERROR_MORE_DATA, GetLastError};
+use windows::Win32::Storage::FileSystem::DELETE;
 use windows::Win32::System::Services::{
-    CloseServiceHandle, ControlService, ENUM_SERVICE_STATUS_PROCESSW, EnumServicesStatusExW,
-    OpenSCManagerW, OpenServiceW, QUERY_SERVICE_CONFIGW, QueryServiceConfigW, SC_ENUM_PROCESS_INFO,
-    SC_HANDLE, SC_MANAGER_ENUMERATE_SERVICE, SERVICE_AUTO_START, SERVICE_CONTROL_STOP,
-    SERVICE_DEMAND_START, SERVICE_DISABLED, SERVICE_PAUSED, SERVICE_QUERY_CONFIG,
-    SERVICE_RUNNING, SERVICE_START, SERVICE_START_PENDING, SERVICE_STATE_ALL, SERVICE_STATUS,
-    SERVICE_STOP, SERVICE_STOP_PENDING, SERVICE_STOPPED, SERVICE_WIN32, StartServiceW,
+    ChangeServiceConfigW, CloseServiceHandle, ControlService, DeleteService,
+    ENUM_SERVICE_STATUS_PROCESSW, ENUM_SERVICE_TYPE, EnumServicesStatusExW, OpenSCManagerW,
+    OpenServiceW, QUERY_SERVICE_CONFIGW, QueryServiceConfigW, SC_ENUM_PROCESS_INFO, SC_HANDLE,
+    SC_MANAGER_ENUMERATE_SERVICE, SERVICE_AUTO_START, SERVICE_CHANGE_CONFIG, SERVICE_CONTROL_STOP,
+    SERVICE_DEMAND_START, SERVICE_DISABLED, SERVICE_ERROR, SERVICE_NO_CHANGE, SERVICE_PAUSED,
+    SERVICE_QUERY_CONFIG, SERVICE_RUNNING, SERVICE_START, SERVICE_START_PENDING,
+    SERVICE_STATE_ALL, SERVICE_STATUS, SERVICE_STOP, SERVICE_STOP_PENDING, SERVICE_STOPPED,
+    SERVICE_WIN32, StartServiceW,
 };
 use windows::core::PCWSTR;
 
@@ -173,6 +176,49 @@ pub fn control_service(name: &str, op: ServiceOp) -> Result<(), (String, bool)> 
             unsafe { StartServiceW(svc, None) }.map_err(|_| err_elev(&format!("重启服务 {name}")))
         }
     }
+}
+
+pub fn change_service_start_type(name: &str, start_type: ServiceStartType) -> Result<(), (String, bool)> {
+    let st_val = match start_type {
+        ServiceStartType::Auto => SERVICE_AUTO_START,
+        ServiceStartType::Manual => SERVICE_DEMAND_START,
+        ServiceStartType::Disabled => SERVICE_DISABLED,
+        ServiceStartType::Other => return Err(("不支持的启动类型".into(), false)),
+    };
+    let scm = unsafe { OpenSCManagerW(PCWSTR::null(), PCWSTR::null(), SC_MANAGER_ENUMERATE_SERVICE) }
+        .map_err(|_| err_elev("打开服务管理器"))?;
+    let _scm_g = ScGuard(scm);
+    let wn = wide(name);
+    let svc = unsafe { OpenServiceW(scm, PCWSTR(wn.as_ptr()), SERVICE_CHANGE_CONFIG) }
+        .map_err(|_| err_elev(&format!("修改服务 {name}")))?;
+    let _svc_g = ScGuard(svc);
+    unsafe {
+        ChangeServiceConfigW(
+            svc,
+            ENUM_SERVICE_TYPE(SERVICE_NO_CHANGE),
+            st_val,
+            SERVICE_ERROR(SERVICE_NO_CHANGE),
+            PCWSTR::null(),
+            PCWSTR::null(),
+            None,
+            PCWSTR::null(),
+            PCWSTR::null(),
+            PCWSTR::null(),
+            PCWSTR::null(),
+        )
+    }
+    .map_err(|_| err_elev(&format!("修改启动类型 {name}")))
+}
+
+pub fn delete_service(name: &str) -> Result<(), (String, bool)> {
+    let scm = unsafe { OpenSCManagerW(PCWSTR::null(), PCWSTR::null(), SC_MANAGER_ENUMERATE_SERVICE) }
+        .map_err(|_| err_elev("打开服务管理器"))?;
+    let _scm_g = ScGuard(scm);
+    let wn = wide(name);
+    let svc = unsafe { OpenServiceW(scm, PCWSTR(wn.as_ptr()), DELETE.0) }
+        .map_err(|_| err_elev(&format!("删除服务 {name}")))?;
+    let _svc_g = ScGuard(svc);
+    unsafe { DeleteService(svc) }.map_err(|_| err_elev(&format!("删除服务 {name}")))
 }
 
 fn err_elev(label: &str) -> (String, bool) {

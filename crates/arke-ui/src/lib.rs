@@ -59,6 +59,17 @@ pub enum MouseButton {
     Middle,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum WindowKind {
+    #[default]
+    Standard,
+    Popup {
+        topmost: bool,
+        tool_window: bool,
+        hide_on_deactivate: bool,
+    },
+}
+
 #[cfg(windows)]
 pub mod canvas;
 #[cfg(windows)]
@@ -77,5 +88,5 @@ pub use tray::{TrayAction, TrayIcon};
 #[cfg(windows)]
 pub use window::{
     FluentWindow, HitTestZone, WM_APP_DATA_READY, WM_APP_TRAY, WM_APP_WAKE, WindowConfig,
-    WindowHostCtx, WindowHandler,
+    WindowHandler, WindowHostCtx,
 };
