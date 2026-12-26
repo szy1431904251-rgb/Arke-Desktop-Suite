@@ -1,4 +1,102 @@
 mod panel;
+use windows_sys::Win32::{
+    System::SystemInformation::*,
+    UI::Input::KeyboardAndMouse::{TME_LEAVE, TRACKMOUSEEVENT, TrackMouseEvent},
+};
+thread_local! {
+ static ICONS:RefCell<std::collections::HashMap<usize,usize>>=RefCell::new(std::collections::HashMap::new());
+ static LAST:std::cell::Cell<Option<(u64,u64)>>=const{std::cell::Cell::new(None)};
+ static HOT:std::cell::Cell<Option<(usize,Action)>>=const{std::cell::Cell::new(None)};
+}
+#[derive(Clone, PartialEq, Default)]
+struct Status {
+    cpu: String,
+    ram: String,
+    time: String,
+    date: String,
+}
+fn sample() -> Status {
+    unsafe {
+        let mut t = SYSTEMTIME::default();
+        GetLocalTime(&mut t);
+        let mut mem = MEMORYSTATUSEX {
+            dwLength: size_of::<MEMORYSTATUSEX>() as _,
+            ..Default::default()
+        };
+        let ram = if GlobalMemoryStatusEx(&mut mem) != 0 {
+            format!("RAM {}%", mem.dwMemoryLoad)
+        } else {
+            "RAM —".into()
+        };
+        let (mut idle, mut kernel, mut user) = (
+            FILETIME::default(),
+            FILETIME::default(),
+            FILETIME::default(),
+        );
+        let ticks = |f: FILETIME| ((f.dwHighDateTime as u64) << 32) | f.dwLowDateTime as u64;
+        let mut cpu = "CPU —".to_string();
+        if GetSystemTimes(&mut idle, &mut kernel, &mut user) != 0 {
+            let now = (ticks(idle), ticks(kernel) + ticks(user));
+            if let Some(v) = LAST
+                .replace(Some(now))
+                .and_then(|old| cpu_percent(old, now))
+            {
+                cpu = format!("CPU {v}%");
+            }
+        }
+        Status {
+            cpu,
+            ram,
+            time: format!("{:02}:{:02}", t.wHour, t.wMinute),
+            date: format!("{}/{:02}/{:02}", t.wYear, t.wMonth, t.wDay),
+        }
+    }
+}
+fn glyph_font(size: i32) -> HFONT {
+    unsafe {
+        CreateFontW(
+            -size,
+            0,
+            0,
+            0,
+            400,
+            0,
+            0,
+            0,
+            DEFAULT_CHARSET as _,
+            0,
+            0,
+            CLEARTYPE_QUALITY as _,
+            0,
+            wide("Segoe Fluent Icons").as_ptr(),
+        )
+    }
+}
+fn label(dc: HDC, font: HFONT, color: u32, s: &str, mut r: RECT) {
+    unsafe {
+        let old = SelectObject(dc, font);
+        SetTextColor(dc, color);
+        DrawTextW(
+            dc,
+            wide(s).as_ptr(),
+            -1,
+            &mut r,
+            DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX,
+        );
+        SelectObject(dc, old);
+    }
+}
+fn tile(dc: HDC, color: u32, r: RECT, curve: i32) {
+    unsafe {
+        let pen = SelectObject(dc, GetStockObject(NULL_PEN));
+        let brush = SelectObject(dc, GetStockObject(DC_BRUSH));
+        SetDCBrushColor(dc, color);
+        RoundRect(dc, r.left, r.top, r.right, r.bottom, curve, curve);
+        SelectObject(dc, brush);
+        SelectObject(dc, pen);
+    }
+}
+
 use arke_anim::Spring;
 use std::time::Instant;
 struct Slide {
@@ -88,13 +186,14 @@ struct Bar {
     height: i32,
     groups: Vec<Group>,
     active: usize,
+    status: Status,
 }
 thread_local! {
     static BARS:RefCell<Vec<Bar>>=const{RefCell::new(Vec::new())};
 }
 impl Bar {
     fn buttons(&self) -> Vec<(i32, i32, Action)> {
-        layout(self.width, self.height * 2, self.groups.len())
+        layout(self.width, self.height, self.groups.len())
     }
 }
 
@@ -170,8 +269,12 @@ fn refresh() {
         if screens.is_empty() {
             return;
         }
+        let status = sample();
         let mut windows = Windows::new();
         EnumWindows(Some(collect), &raw mut windows as isize);
+        ICONS.with_borrow_mut(|icons| {
+            icons.retain(|key, _| windows.iter().any(|(_, t)| t.handle == *key))
+        });
         let fg = GetForegroundWindow();
         let mut bounds = RECT::default();
         let check_fullscreen = !fg.is_null()
@@ -207,7 +310,7 @@ fn refresh() {
                     continue;
                 }
             }
-            let h = (GetDpiForWindow(w) as i32 * 44 / 96).max(32);
+            let h = (GetDpiForWindow(w) as i32 * 40 / 96).max(32);
             let width = r.right - r.left;
             let mut rect = RECT::default();
             GetWindowRect(w, &mut rect);
@@ -251,6 +354,7 @@ fn refresh() {
                 height: h,
                 groups: regroup(&prev.groups, tasks),
                 active: GetForegroundWindow() as usize,
+                status: status.clone(),
             };
             if bar != prev {
                 dirty.push(w);
@@ -281,7 +385,7 @@ fn paint(w: HWND, bar: &Bar) {
         let dc = if previous.is_null() { screen } else { memory };
         let h = bar.height;
         let font = CreateFontW(
-            -h / 3,
+            -h * 28 / 100,
             0,
             0,
             0,
@@ -296,10 +400,27 @@ fn paint(w: HWND, bar: &Bar) {
             0,
             wide("Segoe UI").as_ptr(),
         );
+        let symbol = glyph_font(h * 2 / 5);
+        let symbol_text = CreateFontW(
+            -h / 2,
+            0,
+            0,
+            0,
+            600,
+            0,
+            0,
+            0,
+            DEFAULT_CHARSET as _,
+            0,
+            0,
+            CLEARTYPE_QUALITY as _,
+            0,
+            wide("Segoe UI").as_ptr(),
+        );
         let old = SelectObject(dc, font);
         SetBkMode(dc, TRANSPARENT as _);
         let brush = GetStockObject(DC_BRUSH);
-        SetDCBrushColor(dc, 0x261e1b);
+        SetDCBrushColor(dc, 0x191717);
         FillRect(dc, &ps.rcPaint, brush);
         for (mut left, mut right, action) in bar.buttons() {
             if let Action::Group(i) = action {
@@ -316,63 +437,174 @@ fn paint(w: HWND, bar: &Bar) {
                 left += dx;
                 right += dx;
             }
-            let (label, selected) = match action {
-                Action::Start => ("◆  Arke".into(), true),
-                Action::Controls => ("控制".into(), false),
-                Action::More(_) => ("更多 …".into(), false),
+            let mid = (left + right) / 2;
+            let hot = HOT.get() == Some((bar.hwnd, action));
+            let area = RECT {
+                left,
+                top: 0,
+                right,
+                bottom: h,
+            };
+            let icon = |s: &str, c| label(dc, symbol, c, s, area);
+            if hot {
+                tile(
+                    dc,
+                    0x393533,
+                    RECT {
+                        left: left + 2,
+                        right: right - 2,
+                        top: 4,
+                        bottom: h - 4,
+                    },
+                    h / 4,
+                );
+            }
+            let white = 0xf6eee9;
+            match action {
+                Action::Menu => icon("\u{e700}", white),
+                Action::Search => icon("\u{e721}", white),
+                Action::Overview => icon("\u{e7c4}", white),
+                Action::Start => {
+                    let d = h / 4;
+                    for i in [-1, 0] {
+                        for j in [-1, 0] {
+                            let x = mid + i * d;
+                            let y = h / 2 + j * d;
+                            tile(
+                                dc,
+                                if j < 0 { 0xffc562 } else { 0xff9a28 },
+                                RECT {
+                                    left: x + 1,
+                                    top: y + 1,
+                                    right: x + d - 1,
+                                    bottom: y + d - 1,
+                                },
+                                4,
+                            );
+                        }
+                    }
+                }
+                Action::Files => icon("\u{e8b7}", 0x67caff),
+                Action::Network => icon("\u{e839}", white),
+                Action::Controls => icon("\u{e767}", white),
+                Action::More(_) => icon("\u{e712}", white),
+                Action::Stats => {
+                    for (l, s) in [(left, &bar.status.cpu), (mid, &bar.status.ram)] {
+                        let r = RECT {
+                            left: l + 3,
+                            right: l + 2 * h - 3,
+                            top: h / 6,
+                            bottom: h - h / 6,
+                        };
+                        tile(dc, if hot { 0x494440 } else { 0x292626 }, r, 10);
+                        label(dc, font, white, s, r);
+                    }
+                }
+                Action::Clock => {
+                    label(
+                        dc,
+                        font,
+                        white,
+                        &bar.status.time,
+                        RECT {
+                            top: h / 16,
+                            bottom: h / 2 + 2,
+                            ..area
+                        },
+                    );
+                    label(
+                        dc,
+                        font,
+                        0xdbd6d2,
+                        &bar.status.date,
+                        RECT {
+                            top: h / 2 - 2,
+                            bottom: h - h / 16,
+                            ..area
+                        },
+                    );
+                }
                 Action::Group(i) => {
                     let g = &bar.groups[i];
-                    let name = Path::new(&g[0].app)
-                        .file_stem()
-                        .unwrap_or_default()
-                        .to_string_lossy();
-                    let label = if g.len() > 1 {
-                        format!("{name}  ·  {}", g.len())
-                    } else {
-                        g[0].title.clone()
-                    };
-                    (label, g.iter().any(|t| t.handle == bar.active))
-                }
-            };
-            let mut r = RECT {
-                left: left + 2,
-                right: right - 2,
-                top: 4,
-                bottom: h - 4,
-            };
-            SetDCBrushColor(dc, if selected { 0x59402b } else { 0x362e29 });
-            FillRect(dc, &r, brush);
-            SetTextColor(dc, if selected { 0xffdb91 } else { 0xf7f4f2 });
-            r.left += 6;
-            r.right -= 6;
-            if let Action::Group(i) = action {
-                let target = bar.groups[i][0].handle as HWND;
-                let icon = GetClassLongPtrW(target, GCLP_HICONSM) as HICON;
-                let size = h / 2;
-                if !icon.is_null()
-                    && DrawIconEx(
+                    let active = g.iter().any(|t| t.handle == bar.active);
+                    let target = g[0].handle as HWND;
+                    let result = ICONS.with_borrow(|icons| icons.get(&g[0].handle).copied());
+                    let result = result.unwrap_or_else(|| {
+                        let mut result = 0;
+                        SendMessageTimeoutW(
+                            target,
+                            WM_GETICON,
+                            ICON_SMALL2 as _,
+                            0,
+                            SMTO_ABORTIFHUNG | SMTO_BLOCK,
+                            5,
+                            &mut result,
+                        );
+                        ICONS.with_borrow_mut(|icons| {
+                            icons.insert(target as usize, result);
+                        });
+                        result
+                    });
+                    let mut handle = result as HICON;
+                    if handle.is_null() {
+                        handle = GetClassLongPtrW(target, GCLP_HICON) as HICON;
+                    }
+                    let size = h * 11 / 20;
+                    if !hot {
+                        let half = size / 2 + 3;
+                        tile(
+                            dc,
+                            0x2d2a29,
+                            RECT {
+                                left: mid - half,
+                                right: mid + half,
+                                top: h / 2 - half,
+                                bottom: h / 2 + half,
+                            },
+                            12,
+                        );
+                    }
+                    if handle.is_null()
+                        || DrawIconEx(
+                            dc,
+                            mid - size / 2,
+                            (h - size) / 2,
+                            handle,
+                            size,
+                            size,
+                            0,
+                            null_mut(),
+                            DI_NORMAL,
+                        ) == 0
+                    {
+                        let initial = Path::new(&g[0].app)
+                            .file_stem()
+                            .unwrap_or_default()
+                            .to_string_lossy()
+                            .chars()
+                            .next()
+                            .unwrap_or('?')
+                            .to_uppercase()
+                            .to_string();
+                        label(dc, symbol_text, 0xffde97, &initial, area);
+                    }
+                    let d = if active { h / 5 } else { h / 12 };
+                    tile(
                         dc,
-                        r.left,
-                        (h - size) / 2,
-                        icon,
-                        size,
-                        size,
-                        0,
-                        null_mut(),
-                        DI_NORMAL,
-                    ) != 0
-                {
-                    r.left += size + 4;
+                        if active { 0xffc05f } else { 0xaaa19e },
+                        RECT {
+                            left: mid - d,
+                            right: mid + d,
+                            top: h - 5,
+                            bottom: h - 2,
+                        },
+                        3,
+                    );
                 }
             }
-            DrawTextW(
-                dc,
-                wide(&label).as_ptr(),
-                -1,
-                &mut r,
-                DT_CENTER | DT_SINGLELINE | DT_VCENTER | DT_END_ELLIPSIS | DT_NOPREFIX,
-            );
         }
+        DeleteObject(symbol);
+        DeleteObject(symbol_text);
         SelectObject(dc, old);
         DeleteObject(font);
         if dc == memory && !previous.is_null() {
@@ -454,7 +686,38 @@ fn click(w: HWND, x: i32, bar: &Bar, preview: bool) {
         return;
     };
     match action {
-        Action::Start => panel::start(bar, x),
+        Action::Search => launch("search-ms:"),
+        Action::Overview => {
+            if bar.groups.is_empty() {
+                return;
+            }
+            let items: Vec<_> = bar.groups.iter().flatten().collect();
+            let cols = items
+                .len()
+                .min((bar.width / (bar.height * 4)).clamp(1, 4) as usize);
+            if items.len() > cols * 2
+                || !panel::open(
+                    bar,
+                    x,
+                    "任务视图",
+                    items
+                        .iter()
+                        .map(|t| (t.title.clone(), panel::Command::Window((*t).clone())))
+                        .collect(),
+                    cols as i32,
+                )
+            {
+                let labels: Vec<_> = items.iter().map(|t| t.title.clone()).collect();
+                if let Some(i) = popup(w, x, &labels) {
+                    activate(items[i]);
+                }
+            }
+        }
+        Action::Network => launch("ms-settings:network-status"),
+        Action::Clock => launch("ms-settings:dateandtime"),
+        Action::Files => launch("explorer.exe"),
+        Action::Stats => launch("taskmgr.exe"),
+        Action::Menu | Action::Start => panel::start(bar, x),
         Action::Controls => panel::controls(bar, x),
         Action::Group(i) | Action::More(i) => {
             let groups = if matches!(action, Action::More(_)) {
@@ -550,6 +813,33 @@ unsafe extern "system" fn wndproc(w: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> 
                     }
                     return 0;
                 }
+            }
+            WM_MOUSEMOVE => {
+                let x = lp as i16 as i32;
+                let hit = BARS.with_borrow(|bars| {
+                    bars.iter()
+                        .find(|b| b.hwnd == w as usize)?
+                        .buttons()
+                        .into_iter()
+                        .find(|(l, r, _)| x >= *l && x < *r)
+                        .map(|b| (w as usize, b.2))
+                });
+                if HOT.replace(hit) != hit {
+                    InvalidateRect(w, null(), 0);
+                }
+                let mut ev = TRACKMOUSEEVENT {
+                    cbSize: size_of::<TRACKMOUSEEVENT>() as _,
+                    hwndTrack: w,
+                    dwFlags: TME_LEAVE,
+                    ..Default::default()
+                };
+                TrackMouseEvent(&mut ev);
+                return 0;
+            }
+            0x02a3 => {
+                HOT.set(None);
+                InvalidateRect(w, null(), 0);
+                return 0;
             }
             WM_TIMER if wp == 2 => {
                 tick(w);

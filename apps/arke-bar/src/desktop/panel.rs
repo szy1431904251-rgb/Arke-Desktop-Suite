@@ -66,12 +66,12 @@ pub(super) fn controls(bar: &Bar, x: i32) {
         x,
         "快捷控制",
         vec![
-            ("音量 −".into(), Volume(9)),
-            ("静音 / 恢复".into(), Volume(8)),
-            ("音量 +".into(), Volume(10)),
-            ("亮度 −".into(), Brightness(false)),
-            ("显示设置".into(), Open("ms-settings:display")),
-            ("亮度 +".into(), Brightness(true)),
+            ("音量    ·    静音 / 恢复".into(), Volume(8)),
+            ("−".into(), Volume(9)),
+            ("+".into(), Volume(10)),
+            ("亮度    ·    显示设置".into(), Open("ms-settings:display")),
+            ("−".into(), Brightness(false)),
+            ("+".into(), Brightness(true)),
             ("网络".into(), Open("ms-settings:network-status")),
             ("蓝牙".into(), Open("ms-settings:bluetooth")),
             ("声音".into(), Open("ms-settings:sound")),
@@ -84,7 +84,7 @@ pub(super) fn start(bar: &Bar, x: i32) {
     open(
         bar,
         x,
-        "Arke   /   开始",
+        "Arke    ·    开始",
         vec![
             ("文件资源管理器".into(), Open("explorer.exe")),
             ("所有应用".into(), Open("shell:AppsFolder")),
@@ -148,7 +148,7 @@ pub(super) fn open(
         let previews = matches!(items[0].1, Command::Window(_));
         let rows = (items.len() as i32 + cols - 1) / cols;
         let cw = (if previews { 5 * u } else { 9 * u / cols }).min((bar.width - 24) / cols);
-        let ch = if previews { 4 * u } else { u + 8 };
+        let ch = if previews { 4 * u } else { u + 10 };
         let width = cw * cols + 16;
         let height = rows * ch + u + 12;
         let mut info = MONITORINFO {
@@ -195,12 +195,22 @@ pub(super) fn open(
         for (i, (label, action)) in items.into_iter().enumerate() {
             let l = 12 + (i as i32 % cols) * cw;
             let t = u + (i as i32 / cols) * ch;
-            let bounds = RECT {
+            let mut bounds = RECT {
                 left: l,
                 top: t,
                 right: l + cw - 8,
                 bottom: t + ch - 8,
             };
+            if !previews && cols == 3 && i < 6 {
+                let edge = width - 12;
+                let col = i as i32 % 3;
+                bounds.left = if col == 0 {
+                    12
+                } else {
+                    edge - (3 - col) * ch + 8
+                };
+                bounds.right = edge - (2 - col) * ch;
+            }
             let thumbnail = if let Command::Window(task) = &action {
                 thumbnail(w, task, bounds, u)
             } else {
@@ -333,6 +343,7 @@ fn paint_panel(w: HWND) {
                 0,
                 wide("Segoe UI").as_ptr(),
             );
+            let symbol = glyph_font(p.unit * 2 / 5);
             let old = SelectObject(dc, font);
             let pen = SelectObject(dc, GetStockObject(NULL_PEN));
             SetBkMode(dc, TRANSPARENT as _);
@@ -350,10 +361,47 @@ fn paint_panel(w: HWND) {
                 &mut head,
                 DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS | DT_NOPREFIX,
             );
+            SetTextColor(dc, 0xfaf5f1);
             for (i, card) in p.cards.iter().enumerate() {
                 let mut r = card.bounds;
-                SetDCBrushColor(dc, if i == p.focus { 0x715033 } else { 0x403630 });
+                SetDCBrushColor(dc, if i == p.focus { 0x513820 } else { 0x201713 });
                 RoundRect(dc, r.left, r.top, r.right, r.bottom, 14, 14);
+                if !matches!(card.action, Command::Window(_)) {
+                    let glyphs = if p.cards.len() == 6 {
+                        [
+                            "\u{e8b7}", "\u{e71d}", "\u{e70b}", "\u{e8ef}", "\u{e713}", "\u{e7e8}",
+                        ]
+                        .as_slice()
+                    } else {
+                        [
+                            "\u{e767}", "", "", "\u{e706}", "", "", "\u{e701}", "\u{e702}",
+                            "\u{e767}",
+                        ]
+                        .as_slice()
+                    };
+                    let colors = [0x80d4ff, 0xffcc87, 0xe9df87, 0xf3a9ca, 0xffca80, 0x9eabff];
+                    if !glyphs[i].is_empty() {
+                        label(
+                            dc,
+                            symbol,
+                            colors[i % 6],
+                            glyphs[i],
+                            RECT {
+                                right: r.left + p.unit,
+                                ..r
+                            },
+                        );
+                        r.left += p.unit - 5;
+                        DrawTextW(
+                            dc,
+                            wide(&card.label).as_ptr(),
+                            -1,
+                            &mut r,
+                            DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS | DT_NOPREFIX,
+                        );
+                        continue;
+                    }
+                }
                 if card.thumbnail != 0 {
                     r.top = r.bottom - p.unit;
                 }
@@ -372,6 +420,7 @@ fn paint_panel(w: HWND) {
             SelectObject(dc, pen);
             SelectObject(dc, old);
             DeleteObject(font);
+            DeleteObject(symbol);
         });
         EndPaint(w, &ps);
     }

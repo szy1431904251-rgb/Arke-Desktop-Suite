@@ -27,29 +27,63 @@ pub fn regroup(old: &[Group], tasks: Vec<Task>) -> Vec<Group> {
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Action {
+    Menu,
+    Search,
+    Overview,
+    Files,
+    Stats,
+    Network,
+    Clock,
     Start,
     Group(usize),
     More(usize),
     Controls,
 }
-pub fn layout(width: i32, unit: i32, count: usize) -> Vec<(i32, i32, Action)> {
-    let edge = unit.min(width / 3);
-    let end = width - edge;
-    let slots = ((end - edge) / unit).max(1) as usize;
-    let n = count.min(slots);
-    let mut buttons = vec![(0, edge, Action::Start)];
-    for i in 0..n {
-        let step = ((end - edge) / n as i32).min(unit * 2);
-        let left = edge + i as i32 * step;
-        let action = if i + 1 == n && count > n {
-            Action::More(i)
-        } else {
-            Action::Group(i)
-        };
-        buttons.push((left, left + step, action));
+pub fn layout(width: i32, h: i32, count: usize) -> Vec<(i32, i32, Action)> {
+    use Action::*;
+    let h = h.min(width / 4).max(1);
+    let mut out = vec![(0, h, Menu)];
+    let mut end = width;
+    let mut add = |a, size| {
+        out.push((end - size, end, a));
+        end -= size;
+    };
+    if width >= 10 * h {
+        add(Clock, 2 * h);
     }
-    buttons.push((end, width, Action::Controls));
-    buttons
+    add(Controls, h);
+    if width >= 12 * h {
+        add(Network, h);
+    }
+    if width >= 16 * h {
+        add(Stats, 4 * h);
+    }
+    let fixed: &[Action] = if width >= 10 * h {
+        &[Search, Overview, Start, Files]
+    } else {
+        &[Start]
+    };
+    let slots = ((end - h) / h) as usize - fixed.len();
+    let n = count.min(slots);
+    let size = (n + fixed.len()) as i32 * h;
+    let mut x = ((width - size) / 2).clamp(h, end - size);
+    for a in fixed.iter().copied().chain((0..n).map(|i| {
+        if i + 1 == n && count > n {
+            More(i)
+        } else {
+            Group(i)
+        }
+    })) {
+        out.push((x, x + h, a));
+        x += h;
+    }
+    out.sort_by_key(|b| b.0);
+    out
+}
+pub fn cpu_percent(old: (u64, u64), new: (u64, u64)) -> Option<u64> {
+    let total = new.1.checked_sub(old.1)?;
+    let busy = total.checked_sub(new.0.checked_sub(old.0)?)?;
+    (busy * 100).checked_div(total)
 }
 
 #[cfg(test)]
@@ -72,11 +106,25 @@ mod tests {
         assert_eq!(regroup(&new, vec![task(2, "B")]).len(), 1);
     }
     #[test]
-    fn overflow_includes_first_hidden_group() {
-        assert_eq!(layout(400, 100, 3)[2], (200, 300, Action::More(1)));
-        assert_eq!(layout(400, 100, 2)[2].2, Action::Group(1));
-        assert_eq!(layout(200, 100, 10)[1].2, Action::More(0));
-        assert_eq!(layout(800, 100, 0).len(), 2);
+    fn responsive_layout() {
+        for width in 160..2400 {
+            let buttons = layout(width, 40, 100);
+            assert!(buttons.windows(2).all(|w| w[0].1 <= w[1].0));
+            assert_eq!(buttons.last().unwrap().1, width);
+            let visible = buttons
+                .iter()
+                .filter(|b| matches!(b.2, Action::Group(_)))
+                .count();
+            assert!(buttons.iter().any(|b| b.2 == Action::More(visible)));
+        }
+        let row = layout(1920, 40, 4);
+        assert_eq!(row.iter().find(|b| b.2 == Action::Search).unwrap().0, 800);
+    }
+    #[test]
+    fn cpu_samples() {
+        assert_eq!(cpu_percent((1, 2), (4, 12)), Some(70));
+        assert_eq!(cpu_percent((1, 2), (1, 2)), None);
+        assert_eq!(cpu_percent((1, 2), (0, 3)), None);
     }
 }
 
