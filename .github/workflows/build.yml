@@ -1,0 +1,48 @@
+name: build
+
+on:
+  push:
+    branches:
+      - main
+      - "feat/**"
+  pull_request:
+  workflow_dispatch:
+
+concurrency:
+  group: build-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  test-linux:
+    name: Core Tests (Linux)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - name: Run platform-independent unit tests
+        run: cargo test -p arke-core -p arke-anim -p arke-sys
+
+  build-windows:
+    name: Build Argus (Windows x64 MSVC)
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - name: Run workspace tests
+        run: cargo test --workspace
+      - name: Build release argus.exe
+        run: cargo build --release -p argus
+      - name: Report binary size
+        shell: pwsh
+        run: |
+          $f = Get-Item "target/release/argus.exe"
+          Write-Host "Built argus.exe: $([math]::Round($f.Length / 1MB, 2)) MB ($($f.Length) bytes)"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: argus-windows-x64
+          path: target/release/argus.exe
