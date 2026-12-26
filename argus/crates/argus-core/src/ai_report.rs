@@ -410,7 +410,16 @@ pub fn build_ai_report_text(
 
     // 2. History disk usage
     let _ = writeln!(s, "[2] 7 天历史日志占用");
-    let usage = history::usage(history_dir);
+    let usage = history::usage_with(
+        history_dir,
+        history::HistoryOptions {
+            limit: history::HistoryLimit {
+                days: Some(RETENTION_DAYS as u32),
+                ..Default::default()
+            },
+            ..Default::default()
+        },
+    );
     let _ = writeln!(
         s,
         "  已记录天数: {} 天 | 总占用: {:.2} MB (系统 {:.2} MB / 进程 {:.2} MB / 观察 {:.2} MB)",

@@ -333,7 +333,7 @@ impl Default for Settings {
             hotkey_enabled: true,
             rules: Vec::new(),
             history: true,
-            history_keep_days: HistoryLimit::default().days,
+            history_keep_days: Some(7),
             history_keep_bytes: HistoryLimit::default().bytes,
             history_detail: HistoryDetail::default(),
             history_dir: None,

@@ -87,7 +87,7 @@ pub struct HistoryLimit {
 impl Default for HistoryLimit {
     fn default() -> Self {
         Self {
-            days: Some(7),
+            days: Some(30),
             bytes: Some(2 << 30),
         }
     }
