@@ -6,6 +6,7 @@ members = [
     "crates/arke-sys",
     "crates/arke-ui",
     "apps/argus",
+    "apps/arke-bar",
 ]
 
 [workspace.package]

@@ -26,10 +26,10 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
       - name: Run platform-independent unit tests
-        run: cargo test -p arke-core -p arke-anim -p arke-sys
+        run: cargo test -p arke-core -p arke-anim -p arke-sys -p arke-bar
 
   build-windows:
-    name: Build Argus (Windows x64 MSVC)
+    name: Build Argus and Arke Bar (Windows x64 MSVC)
     runs-on: windows-latest
     permissions:
       contents: write
@@ -41,6 +41,12 @@ jobs:
         run: cargo test --workspace
       - name: Build release argus.exe
         run: cargo build --release -p argus
+      - name: Build Arke Bar preview
+        run: cargo build --release -p arke-bar
+      - uses: actions/upload-artifact@v4
+        with:
+          name: arke-bar-windows-x64
+          path: target/release/arke-bar.exe
       - name: Report binary size
         shell: pwsh
         run: |

@@ -20,6 +20,13 @@ name = "arke-anim"
 version = "0.1.0"
 
 [[package]]
+name = "arke-bar"
+version = "0.1.0"
+dependencies = [
+ "windows-sys",
+]
+
+[[package]]
 name = "arke-core"
 version = "0.1.0"
 dependencies = [
