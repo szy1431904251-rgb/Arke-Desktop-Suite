@@ -1,4 +1,27 @@
+mod hover;
 mod panel;
+mod tray;
+fn backdrop(w: HWND) -> bool {
+    use windows_sys::Win32::UI::Controls::MARGINS;
+    unsafe {
+        let attr = |key: i32, v: i32| DwmSetWindowAttribute(w, key as _, (&raw const v).cast(), 4);
+        attr(DWMWA_USE_IMMERSIVE_DARK_MODE, 1);
+        attr(DWMWA_WINDOW_CORNER_PREFERENCE, DWMWCP_DONOTROUND);
+        if tray::style() == DWMSBT_NONE {
+            attr(DWMWA_SYSTEMBACKDROP_TYPE, DWMSBT_NONE);
+            DwmExtendFrameIntoClientArea(w, &MARGINS::default());
+            return false;
+        }
+        let m = MARGINS {
+            cxLeftWidth: -1,
+            cxRightWidth: -1,
+            cyTopHeight: -1,
+            cyBottomHeight: -1,
+        };
+        attr(DWMWA_SYSTEMBACKDROP_TYPE, tray::style()) >= 0
+            && DwmExtendFrameIntoClientArea(w, &m) >= 0
+    }
+}
 thread_local! {static PREFS:RefCell<Preferences>=RefCell::new(read_prefs());}
 fn pref_file() -> Option<std::path::PathBuf> {
     Some(
@@ -233,6 +256,7 @@ struct Bar {
     groups: Vec<Group>,
     active: usize,
     status: Status,
+    glass: bool,
 }
 thread_local! {
     static BARS:RefCell<Vec<Bar>>=const{RefCell::new(Vec::new())};
@@ -337,6 +361,7 @@ fn refresh() {
                 .map(|i| old.remove(i))
                 .unwrap_or_default();
             let mut w = prev.hwnd as HWND;
+            let mut glass = prev.glass;
             if w.is_null() {
                 w = CreateWindowExW(
                     WS_EX_TOOLWINDOW | WS_EX_TOPMOST,
@@ -355,6 +380,7 @@ fn refresh() {
                 if w.is_null() {
                     continue;
                 }
+                glass = backdrop(w);
             }
             let h = (GetDpiForWindow(w) as i32 * 40 / 96).max(32);
             let width = r.right - r.left;
@@ -379,12 +405,13 @@ fn refresh() {
                 cbSize: size_of::<MONITORINFO>() as _,
                 ..Default::default()
             };
-            let hide = check_fullscreen
-                && GetMonitorInfoW(id as HMONITOR, &mut info) != 0
-                && bounds.left <= info.rcMonitor.left
-                && bounds.top <= info.rcMonitor.top
-                && bounds.right >= info.rcMonitor.right
-                && bounds.bottom >= info.rcMonitor.bottom;
+            let hide = tray::hidden()
+                || check_fullscreen
+                    && GetMonitorInfoW(id as HMONITOR, &mut info) != 0
+                    && bounds.left <= info.rcMonitor.left
+                    && bounds.top <= info.rcMonitor.top
+                    && bounds.right >= info.rcMonitor.right
+                    && bounds.bottom >= info.rcMonitor.bottom;
             if hide == (IsWindowVisible(w) != 0) {
                 ShowWindow(w, if hide { SW_HIDE } else { SW_SHOWNOACTIVATE });
             }
@@ -405,6 +432,7 @@ fn refresh() {
                 },
                 active: GetForegroundWindow() as usize,
                 status: status.clone(),
+                glass,
             };
             if bar != prev {
                 dirty.push(w);
@@ -412,6 +440,7 @@ fn refresh() {
             next.push(bar);
         }
         for b in old {
+            hover::cancel();
             panel::close();
             DestroyWindow(b.hwnd as HWND);
         }
@@ -419,6 +448,7 @@ fn refresh() {
             PostQuitMessage(1);
         }
         BARS.set(next);
+        tray::sync();
         for w in dirty {
             InvalidateRect(w, null(), 0);
         }
@@ -470,7 +500,7 @@ fn paint(w: HWND, bar: &Bar) {
         let old = SelectObject(dc, font);
         SetBkMode(dc, TRANSPARENT as _);
         let brush = GetStockObject(DC_BRUSH);
-        SetDCBrushColor(dc, 0x191717);
+        SetDCBrushColor(dc, if bar.glass { 0 } else { 0x191717 });
         FillRect(dc, &ps.rcPaint, brush);
         for (mut left, mut right, action) in bar.buttons() {
             if let Action::Group(i) = action {
@@ -893,6 +923,27 @@ fn click(w: HWND, x: i32, bar: &Bar, preview: bool) {
 unsafe extern "system" fn wndproc(w: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
     unsafe {
         match msg {
+            k if k == WM_APP + 33 => {
+                tray::restore();
+                return 0;
+            }
+            tray::CALLBACK if wp == 5 => {
+                hover::cancel();
+                tray::event(w, lp as u32);
+                return 0;
+            }
+            message if tray::restarted(message) => {
+                tray::restart(w);
+                return 0;
+            }
+            WM_TIMER if wp == hover::TIMER => {
+                hover::tick(w);
+                return 0;
+            }
+            WM_RBUTTONDOWN => {
+                hover::cancel();
+                return 0;
+            }
             WM_PAINT | WM_LBUTTONDOWN | WM_LBUTTONUP | WM_RBUTTONUP => {
                 let bar =
                     BARS.with_borrow(|bars| bars.iter().find(|b| b.hwnd == w as usize).cloned());
@@ -900,6 +951,7 @@ unsafe extern "system" fn wndproc(w: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> 
                     if msg == WM_PAINT {
                         paint(w, &b);
                     } else {
+                        hover::cancel();
                         let x = lp as i16 as i32;
                         let index = b.buttons().into_iter().find_map(|(l, r, a)| match a {
                             Action::Group(i) if x >= l && x < r => Some(i),
@@ -954,6 +1006,7 @@ unsafe extern "system" fn wndproc(w: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> 
                         .map(|b| (w as usize, b.2))
                 });
                 if HOT.replace(hit) != hit {
+                    hover::arm(w, hit.map(|a| a.1));
                     InvalidateRect(w, null(), 0);
                 }
                 let mut ev = TRACKMOUSEEVENT {
@@ -993,7 +1046,9 @@ pub fn run() {
     unsafe {
         SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
         let name = wide("ArkeBarPreview");
-        if !FindWindowW(name.as_ptr(), null()).is_null() {
+        let existing = FindWindowW(name.as_ptr(), null());
+        if !existing.is_null() {
+            PostMessageW(existing, WM_APP + 33, 0, 0);
             return;
         }
         let class = WNDCLASSW {
@@ -1022,6 +1077,8 @@ pub fn run() {
             DispatchMessageW(&msg);
         }
         KillTimer(null_mut(), timer);
+        hover::cancel();
+        tray::remove();
         panel::close();
         for b in BARS.take() {
             DestroyWindow(b.hwnd as HWND);

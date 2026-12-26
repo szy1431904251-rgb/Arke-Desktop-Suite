@@ -35,6 +35,7 @@ struct Panel {
     light: Option<u32>,
     drag: Option<(usize, u32)>,
     mica: bool,
+    passive: bool,
 }
 thread_local! {static PANEL:RefCell<Option<Panel>>=const{RefCell::new(None)};}
 pub(super) fn register() {
@@ -137,12 +138,33 @@ fn thumbnail(w: HWND, task: &Task, r: RECT, unit: i32) -> isize {
     }
 }
 
+pub(super) fn passive() -> bool {
+    PANEL.with_borrow(|s| s.as_ref().is_some_and(|p| p.passive))
+}
+pub(super) fn interactive() -> bool {
+    PANEL.with_borrow(|s| s.as_ref().is_some_and(|p| !p.passive))
+}
+pub(super) fn bounds() -> Option<RECT> {
+    let w = PANEL.with_borrow(|s| s.as_ref().map(|p| p.hwnd))?;
+    let mut r = RECT::default();
+    (unsafe { GetWindowRect(w as HWND, &mut r) } != 0).then_some(r)
+}
 pub(super) fn open(
     bar: &Bar,
     x: i32,
     title: &str,
     items: Vec<(String, Command)>,
     cols: i32,
+) -> bool {
+    show(bar, x, title, items, cols, false)
+}
+pub(super) fn show(
+    bar: &Bar,
+    x: i32,
+    title: &str,
+    items: Vec<(String, Command)>,
+    cols: i32,
+    passive: bool,
 ) -> bool {
     close();
     unsafe {
@@ -255,13 +277,18 @@ pub(super) fn open(
             light: None,
             drag: None,
             mica,
+            passive,
         }));
         if controls {
             levels::screen(w as usize, bar.monitor, None);
             SetTimer(w, 3, 1500, None);
         }
-        ShowWindow(w, SW_SHOW);
-        SetForegroundWindow(w);
+        if passive {
+            ShowWindow(w, SW_SHOWNOACTIVATE);
+        } else {
+            ShowWindow(w, SW_SHOW);
+            SetForegroundWindow(w);
+        }
         if SetTimer(w, 1, 16, None) == 0 {
             SetWindowPos(
                 w,
@@ -459,6 +486,7 @@ unsafe extern "system" fn proc(w: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRE
         }
         match msg {
             WM_CLOSE => close(),
+            WM_MOUSEACTIVATE if passive() => return MA_NOACTIVATE as isize,
             WM_ACTIVATE if wp & 0xffff == 0 => {
                 PostMessageW(w, WM_CLOSE, 0, 0);
             }
@@ -601,4 +629,12 @@ unsafe extern "system" fn proc(w: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRE
         }
         0
     }
+}
+
+#[cfg(test)]
+pub(super) fn has_thumbnail() -> bool {
+    PANEL.with_borrow(|p| {
+        p.as_ref()
+            .is_some_and(|p| p.cards.iter().any(|c| c.thumbnail != 0))
+    })
 }
