@@ -19,7 +19,7 @@ permissions:
 
 jobs:
   test-linux:
-    name: Core Tests (Linux)
+    name: Core & Bar Tests (Linux)
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -29,7 +29,7 @@ jobs:
         run: cargo test -p arke-core -p arke-anim -p arke-sys -p arke-bar
 
   build-windows:
-    name: Build Argus and Arke Bar (Windows x64 MSVC)
+    name: Build Arke Suite v1.0.0 (Windows x64 MSVC)
     runs-on: windows-latest
     permissions:
       contents: write
@@ -39,23 +39,34 @@ jobs:
       - uses: Swatinem/rust-cache@v2
       - name: Run workspace tests
         run: cargo test --workspace
-      - name: Build release argus.exe
-        run: cargo build --release -p argus
-      - name: Build Arke Bar preview
-        run: cargo build --release -p arke-bar
-      - uses: actions/upload-artifact@v4
-        with:
-          name: arke-bar-windows-x64
-          path: target/release/arke-bar.exe
-      - name: Report binary size
+      - name: Build release workspace (all 5 apps)
+        run: cargo build --release --workspace
+      - name: Package Arke Suite zip and report sizes
         shell: pwsh
         run: |
-          $f = Get-Item "target/release/argus.exe"
-          Write-Host "Built argus.exe: $([math]::Round($f.Length / 1MB, 2)) MB ($($f.Length) bytes)"
+          $exes = @("arke.exe", "argus.exe", "arke-bar.exe", "arke-search.exe", "arke-files.exe")
+          $pkgDir = "dist/Arke-Suite"
+          New-Item -ItemType Directory -Force -Path $pkgDir | Out-Null
+          foreach ($exe in $exes) {
+            $p = Join-Path "target/release" $exe
+            $f = Get-Item $p
+            Write-Host "Built ${exe}: $([math]::Round($f.Length / 1MB, 2)) MB ($($f.Length) bytes)"
+            Copy-Item $p -Destination $pkgDir
+          }
+          Copy-Item "README.md" -Destination $pkgDir
+          Compress-Archive -Path "$pkgDir/*" -DestinationPath "Arke-Suite-win-x64.zip" -Force
+          $z = Get-Item "Arke-Suite-win-x64.zip"
+          Write-Host "Packaged Arke-Suite-win-x64.zip: $([math]::Round($z.Length / 1MB, 2)) MB ($($z.Length) bytes)"
       - uses: actions/upload-artifact@v4
         with:
-          name: argus-windows-x64
-          path: target/release/argus.exe
+          name: arke-suite-windows-x64
+          path: |
+            Arke-Suite-win-x64.zip
+            target/release/argus.exe
+            target/release/arke-bar.exe
+            target/release/arke-search.exe
+            target/release/arke-files.exe
+            target/release/arke.exe
       - name: Publish GitHub Release
         if: startsWith(github.ref, 'refs/tags/v')
         shell: pwsh
@@ -64,18 +75,19 @@ jobs:
         run: |
           $tag = '${{ github.ref_name }}'
           $lines = @(
-            ('## Argus ' + $tag + ' (Arke 桌面替换套件 · 第一期)'),
+            ('## Arke Desktop Suite & Argus ' + $tag),
             '',
             '### 下载与使用',
-            '1. 直接点击下方 **Assets** 中的 **`argus.exe`** 下载（单文件绿色便携版，约 **650 KB**，Windows 11 64 位双击即用，无需安装）。',
-            '2. 默认**纯绿色运行，不修改任何系统设置**；如需将配置文件保存在同目录，可在 `argus.exe` 旁新建空文件 `arke.portable`。',
-            '3. 如需 **0 延迟托盘常驻唤醒** 或 **接管 `Ctrl+Shift+Esc` 替换系统任务管理器**，可在软件内「设置」页面一键开启，并随时可点击 **「一键恢复 Windows 默认设置」** 完整还原。',
+            '1. 推荐下载 **`Arke-Suite-win-x64.zip`**（包含全部 5 个原生 Windows 11 x64 GUI 组件：`arke.exe`、`argus.exe`、`arke-bar.exe`、`arke-search.exe`、`arke-files.exe` 与 `README.md`）。也可单独下载 **`argus.exe`** 或 **`arke-bar.exe`**。',
+            '2. 默认**纯绿色便携运行**，解压即用，不修改系统设置；如需将配置与日志保存在同目录，可在程序旁新建空文件 `arke.portable`。',
+            '3. 运行 `arke.exe` 可统一管理全部套件状态，一键启动或执行 **「一键恢复 Windows 默认设置」**（或命令行 `argus.exe --restore-all`）。',
             '',
-            '### 核心特性',
-            '- **毫秒级首帧启动**：DirectComposition + Direct2D 原生硬件加速渲染，后台单次 `NtQuerySystemInformation` 异步采集',
-            '- **极低资源占用**：零 Electron / .NET / WebView，空闲 0% GPU，隐藏至托盘时自动裁剪显存与工作集',
-            '- **Windows 11 原生体验**：真实 Mica 半透明毛玻璃、圆角、Snap Layouts、深浅色自动跟随与物理弹簧动画',
-            '- **四大核心视图**：进程秒搜/强杀/挂起/效能模式、CPU/内存/GPU/磁盘/网络实时波形、开机启动项无损开关、系统服务启停'
+            '### 本次更新亮点',
+            '- **Argus 任务管理器（深度对标 `Ray-lea/Argus`）**：完整 9 页（进程 4 视图含分布树图 + 详情面板、性能与 SMART、服务、启动项含计划任务、网络连接与端口、7 天卡顿黑匣子、组件与动态托盘/桌面悬浮窗、设置、关于）+ `⊕` 窗口定位 + 拖放文件解锁 + 进程自动规则 + `Ctrl+Alt+Esc` 全局呼出',
+            '- **7 天滚动系统卡顿黑匣子**：自动记录调度卡顿/单核跑满/硬缺页/磁盘打满/显存爆满/未响应/句柄泄漏，支持 `⚡ 标记刚才卡顿` 与 **`📦 一键导出 AI 排障报告`**',
+            '- **Arke Bar 桌面顶栏**：完整合入第 2 阶段成果（`feat/arke-bar-preview`），无缝联动 Search / Files / Argus',
+            '- **Arke Search (`Alt+Space`)**：即时计算器、应用启动、NTFS USN / 高速文件搜索、`kill`/`run` 快捷指令',
+            '- **Arke Files**：多标签 Fluent Mica 文件浏览、异步加载、回收站删除、后台 ZIP 压缩/解压与一键终端'
           )
           Set-Content -Path release-notes.md -Value ($lines -join "`n") -Encoding utf8
-          gh release create $tag target/release/argus.exe --title ("Argus " + $tag + " — 极速原生 Windows 11 任务管理器 (Arke 套件)") --notes-file release-notes.md
+          gh release create $tag Arke-Suite-win-x64.zip target/release/argus.exe target/release/arke-bar.exe --title ("Arke Desktop Suite & Argus " + $tag + " — Windows 11 原生 Rust 桌面套件") --notes-file release-notes.md

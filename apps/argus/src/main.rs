@@ -10,7 +10,7 @@ fn main() {
     use arke_core::{ArkeConfig, ThemeMode, config_path_in, default_data_dir, journal_path_in};
     use arke_sys::single_instance::{InstanceState, claim_single_instance};
     use arke_sys::{LaunchAction, parse_args, taskmgr_hook, theme_watch};
-    use arke_ui::{FluentWindow, WM_APP_WAKE, WindowConfig};
+    use arke_ui::{FluentWindow, WM_APP_WAKE, WindowConfig, WindowKind};
     use std::time::Instant;
 
     let start_instant = Instant::now();
@@ -53,15 +53,25 @@ fn main() {
         ThemeMode::Light => false,
     };
 
+    let hotkeys = if config.global_hotkey_enabled {
+        // MOD_CONTROL (0x0002) | MOD_ALT (0x0001), VK_ESCAPE (0x1B)
+        vec![(ui::GLOBAL_HOTKEY_TOGGLE_ID, 0x0002 | 0x0001, 0x1B)]
+    } else {
+        Vec::new()
+    };
+
     let win_cfg = WindowConfig {
         class_name: CLASS_NAME,
         title: "Argus — 任务管理器",
-        width: 1120,
-        height: 720,
+        width: 1220,
+        height: 760,
         bounds: config.window_bounds,
         start_hidden,
         dark_mode,
         backdrop: config.backdrop,
+        kind: WindowKind::Standard,
+        accept_drop_files: true,
+        hotkeys,
     };
 
     let app = ui::ArgusApp::new(config, start_instant, start_hidden);

@@ -760,6 +760,17 @@ fn launch(target: &str) {
         }
     }
 }
+fn launch_sibling_or(exe_name: &str, fallback: &str) {
+    if let Some(path) = std::env::current_exe()
+        .ok()
+        .and_then(|p| p.parent().map(|d| d.join(exe_name)))
+        .filter(|p| p.is_file())
+    {
+        launch(&path.to_string_lossy());
+    } else {
+        launch(fallback);
+    }
+}
 fn activate(task: &Task) {
     unsafe {
         let w = task.handle as HWND;
@@ -808,7 +819,7 @@ fn click(w: HWND, x: i32, bar: &Bar, preview: bool) {
         return;
     };
     match action {
-        Action::Search => launch("search-ms:"),
+        Action::Search => launch_sibling_or("arke-search.exe", "search-ms:"),
         Action::Overview => {
             if bar.groups.is_empty() {
                 return;
@@ -845,8 +856,8 @@ fn click(w: HWND, x: i32, bar: &Bar, preview: bool) {
         }
         Action::Network => launch("ms-settings:network-status"),
         Action::Clock => launch("ms-settings:dateandtime"),
-        Action::Files => launch("explorer.exe"),
-        Action::Stats => launch("taskmgr.exe"),
+        Action::Files => launch_sibling_or("arke-files.exe", "explorer.exe"),
+        Action::Stats => launch_sibling_or("argus.exe", "taskmgr.exe"),
         Action::Menu => settings::open(),
         Action::Start => panel::start(bar, x),
         Action::Controls => panel::controls(bar, x),

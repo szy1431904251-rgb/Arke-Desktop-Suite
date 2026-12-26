@@ -2,367 +2,334 @@ use crate::ui::{ArgusApp, PerfMetric};
 use arke_core::{format_bytes, format_freq_mhz, format_percent, format_rate, format_uptime, tr};
 use arke_ui::{Canvas, Rect, TextAlign, TextStyle};
 
-pub const SELECTOR_W: f32 = 216.0;
-
-pub fn selector_card_rect(area: Rect, idx: usize) -> Rect {
-    Rect::new(
-        area.x + 14.0,
-        area.y + 14.0 + idx as f32 * 82.0,
-        SELECTOR_W,
-        74.0,
-    )
+#[derive(Debug, Clone, Default)]
+pub struct PerfHits {
+    pub cards: [Rect; 5],
+    pub cpu_mode_toggle: Rect,
+    pub disk_mode_toggle: Rect,
+    pub smart_refresh_btn: Rect,
 }
 
-pub fn chart_rect(area: Rect) -> Rect {
-    let hx = area.x + SELECTOR_W + 28.0;
-    let hw = (area.right() - hx - 14.0).max(200.0);
-    Rect::new(hx, area.y + 78.0, hw, (area.h * 0.44).clamp(160.0, 320.0))
-}
-
-pub fn render(app: &ArgusApp, canvas: &Canvas<'_>, area: Rect) {
+pub fn render_perf_view(app: &mut ArgusApp, canvas: &Canvas<'_>, area: Rect) {
     let pal = &app.palette;
     let lang = app.config.language;
+    let mut hits = PerfHits::default();
+    let perf = &app.perf;
     let phase = app.waveform_phase();
 
-    let metrics = [
-        (
-            PerfMetric::Cpu,
-            "CPU",
-            format_percent(app.perf.cpu.total_percent),
-            format!("{} {}", app.perf.cpu.logical_cores, tr(lang, "线程", "Threads")),
-            pal.cpu_color,
-        ),
+    let left_w = 212.0;
+    let left_col = Rect::new(area.x, area.y, left_w, area.h);
+    let main_area = Rect::new(area.x + left_w + 12.0, area.y, (area.w - left_w - 12.0).max(160.0), area.h);
+
+    let mut cpu_buf = [0.0f32; 60];
+    let mut mem_buf = [0.0f32; 60];
+    let mut gpu_buf = [0.0f32; 60];
+    let mut disk_buf = [0.0f32; 60];
+    let mut net_r = [0.0f32; 60];
+    let mut net_s = [0.0f32; 60];
+    app.cpu_hist.fill_aligned(&mut cpu_buf);
+    app.mem_hist.fill_aligned(&mut mem_buf);
+    app.gpu_hist.fill_aligned(&mut gpu_buf);
+    app.disk_hist.fill_aligned(&mut disk_buf);
+    app.net_recv_hist.fill_aligned(&mut net_r);
+    app.net_send_hist.fill_aligned(&mut net_s);
+    let net_max = app.net_recv_hist.max_val(app.net_send_hist.max_val(64.0 * 1024.0));
+
+    let items: [(PerfMetric, &str, String, arke_core::Color, &[f32], f32); 5] = [
+        (PerfMetric::Cpu, "CPU", format_percent(perf.cpu.total_percent), pal.cpu_color, &cpu_buf, 100.0),
         (
             PerfMetric::Memory,
             tr(lang, "内存", "Memory"),
-            format_percent(app.perf.memory.usage_percent),
-            format!("{}/{}", format_bytes(app.perf.memory.used_bytes), format_bytes(app.perf.memory.total_bytes)),
+            format!("{} ({})", format_percent(perf.memory.usage_percent), format_bytes(perf.memory.used_bytes)),
             pal.mem_color,
+            &mem_buf,
+            100.0,
         ),
-        (
-            PerfMetric::Gpu,
-            "GPU",
-            format_percent(app.perf.gpu.usage_percent),
-            format_bytes(app.perf.gpu.vram_used_bytes),
-            pal.gpu_color,
-        ),
-        (
-            PerfMetric::Disk,
-            tr(lang, "磁盘", "Disk"),
-            format_percent(app.perf.disk.active_percent),
-            format!("R {}", format_rate(app.perf.disk.read_bps)),
-            pal.disk_color,
-        ),
+        (PerfMetric::Disk, tr(lang, "磁盘", "Disk"), format_percent(perf.disk.active_percent), pal.disk_color, &disk_buf, 100.0),
         (
             PerfMetric::Network,
             tr(lang, "网络", "Network"),
-            format_rate(app.perf.network.recv_bps),
-            format!("↑ {}", format_rate(app.perf.network.send_bps)),
+            format!("↓{} ↑{}", short_rate(perf.network.recv_bps), short_rate(perf.network.send_bps)),
             pal.net_recv_color,
+            &net_r,
+            net_max,
         ),
+        (PerfMetric::Gpu, "GPU", format_percent(perf.gpu.usage_percent), pal.gpu_color, &gpu_buf, 100.0),
     ];
 
-    let mut tmp = [0.0f32; 60];
-    for (idx, (metric, title, val, sub, color)) in metrics.iter().enumerate() {
-        let cr = selector_card_rect(area, idx);
-        let active = app.active_perf == *metric;
-        let hovered = cr.contains(app.mouse_x, app.mouse_y);
-        canvas.fill_rounded_rect(
-            cr,
-            9.0,
-            if active {
-                pal.row_selected
-            } else if hovered {
-                pal.card_bg_hover
-            } else {
-                pal.card_bg
-            },
+    let card_h = 74.0;
+    let gap = 8.0;
+    for (i, (m, title, sub, col, buf, max_v)) in items.iter().enumerate() {
+        let r = Rect::new(left_col.x, left_col.y + i as f32 * (card_h + gap), left_col.w, card_h);
+        hits.cards[i] = r;
+        let active = app.active_perf == *m;
+        let hov = r.contains(app.mouse_x, app.mouse_y);
+        canvas.fill_rounded_rect(r, 9.0, if active { pal.sidebar_active } else if hov { pal.card_bg_hover } else { pal.card_bg });
+        canvas.stroke_rounded_rect(r, 9.0, if active { col.with_alpha(0.65) } else { pal.card_border }, 1.0);
+        canvas.draw_waveform(
+            Rect::new(r.x + 8.0, r.y + 28.0, 68.0, 38.0),
+            buf,
+            *max_v,
+            phase,
+            *col,
+            0.22,
+            None,
+            1.3,
         );
-        canvas.stroke_rounded_rect(
-            cr,
-            9.0,
-            if active { *color } else { pal.card_border },
-            if active { 1.4 } else { 1.0 },
-        );
-
-        let spark_r = Rect::new(cr.x + 10.0, cr.y + 12.0, 76.0, cr.h - 24.0);
-        let spark_max = match metric {
-            PerfMetric::Network => app.net_recv_hist.max_val(1024.0 * 64.0),
-            PerfMetric::Disk => 100.0,
-            _ => 100.0,
-        };
-        match metric {
-            PerfMetric::Cpu => app.cpu_hist.fill_aligned(&mut tmp),
-            PerfMetric::Memory => app.mem_hist.fill_aligned(&mut tmp),
-            PerfMetric::Gpu => app.gpu_hist.fill_aligned(&mut tmp),
-            PerfMetric::Disk => app.disk_hist.fill_aligned(&mut tmp),
-            PerfMetric::Network => app.net_recv_hist.fill_aligned(&mut tmp),
-        }
-        canvas.draw_waveform(spark_r, &tmp, spark_max, phase, *color, 0.24, None, 1.4);
-
-        let tx = cr.x + 96.0;
-        let tw = cr.w - 106.0;
-        canvas.draw_text(title, Rect::new(tx, cr.y + 10.0, tw, 18.0), TextStyle::BodyMedium, pal.text_primary, TextAlign::Left);
-        canvas.draw_text(val, Rect::new(tx, cr.y + 29.0, tw, 18.0), TextStyle::Mono, *color, TextAlign::Left);
-        canvas.draw_text_ellipsis(sub, Rect::new(tx, cr.y + 49.0, tw, 16.0), TextStyle::Caption, pal.text_muted, TextAlign::Left);
+        canvas.draw_text(title, Rect::new(r.x + 84.0, r.y + 12.0, r.w - 92.0, 20.0), TextStyle::BodyMedium, pal.text_primary, TextAlign::Left);
+        canvas.draw_text_ellipsis(sub, Rect::new(r.x + 84.0, r.y + 34.0, r.w - 92.0, 18.0), TextStyle::MonoSmall, *col, TextAlign::Left);
     }
 
-    // Right hero panel
-    let hx = area.x + SELECTOR_W + 28.0;
-    let hw = (area.right() - hx - 14.0).max(200.0);
-    let (hero_title, hero_sub, hero_val, accent, max_val) = match app.active_perf {
-        PerfMetric::Cpu => (
-            "CPU",
-            app.perf.cpu.model_name.as_str(),
-            format_percent(app.perf.cpu.total_percent),
-            pal.cpu_color,
-            100.0,
-        ),
-        PerfMetric::Memory => (
-            tr(lang, "内存", "Memory"),
-            tr(lang, "物理内存使用情况", "Physical RAM utilization"),
-            format_percent(app.perf.memory.usage_percent),
-            pal.mem_color,
-            100.0,
-        ),
-        PerfMetric::Gpu => (
-            "GPU",
-            app.perf.gpu.name.as_str(),
-            format_percent(app.perf.gpu.usage_percent),
-            pal.gpu_color,
-            100.0,
-        ),
-        PerfMetric::Disk => (
-            tr(lang, "磁盘 I/O", "Disk I/O"),
-            tr(lang, "读取与写入吞吐率", "Read / write throughput"),
-            format_percent(app.perf.disk.active_percent),
-            pal.disk_color,
-            app.disk_read_hist.max_val(app.disk_write_hist.max_val(1024.0 * 1024.0)) * 1.15,
-        ),
-        PerfMetric::Network => (
-            tr(lang, "网络", "Network"),
-            app.perf.network.adapter_name.as_str(),
-            format_rate(app.perf.network.recv_bps),
-            pal.net_recv_color,
-            app.net_recv_hist.max_val(app.net_send_hist.max_val(1024.0 * 128.0)) * 1.15,
-        ),
-    };
+    // Power badge at bottom-left
+    if let Some(ac) = perf.cpu.on_ac_power {
+        let py = left_col.y + 5.0 * (card_h + gap) + 6.0;
+        let ptxt = match perf.cpu.battery_pct {
+            Some(pct) => format!("{} · {pct}%", if ac { tr(lang, "电源适配器", "AC Power") } else { tr(lang, "电池供电", "Battery") }),
+            None => if ac { tr(lang, "交流供电", "AC Power").into() } else { tr(lang, "电池模式", "Battery").into() },
+        };
+        canvas.fill_rounded_rect(Rect::new(left_col.x, py, left_col.w, 30.0), 8.0, pal.card_bg);
+        canvas.draw_text(&ptxt, Rect::new(left_col.x + 10.0, py, left_col.w - 20.0, 30.0), TextStyle::Caption, pal.text_secondary, TextAlign::Left);
+    }
 
-    canvas.draw_text(hero_title, Rect::new(hx, area.y + 14.0, hw * 0.6, 26.0), TextStyle::Title, pal.text_primary, TextAlign::Left);
-    canvas.draw_text_ellipsis(hero_sub, Rect::new(hx, area.y + 42.0, hw * 0.72, 20.0), TextStyle::Caption, pal.text_secondary, TextAlign::Left);
-    canvas.draw_text(&hero_val, Rect::new(hx + hw * 0.62, area.y + 12.0, hw * 0.38, 44.0), TextStyle::HeroNumber, accent, TextAlign::Right);
-
-    // Chart card
-    let cr = chart_rect(area);
-    canvas.fill_rounded_rect(cr, 10.0, pal.card_bg);
-    canvas.stroke_rounded_rect(cr, 10.0, pal.card_border, 1.0);
-    let inner = cr.inset(12.0, 12.0);
-    let grid = Some(pal.divider);
-
-    let mut primary = [0.0f32; 60];
-    let mut secondary = [0.0f32; 60];
-    let has_dual = matches!(app.active_perf, PerfMetric::Disk | PerfMetric::Network);
+    // Main detail pane
+    canvas.fill_rounded_rect(main_area, 10.0, pal.card_bg);
+    canvas.stroke_rounded_rect(main_area, 10.0, pal.card_border, 1.0);
+    let inner = main_area.inset(18.0, 14.0);
 
     match app.active_perf {
         PerfMetric::Cpu => {
-            app.cpu_hist.fill_aligned(&mut primary);
-            canvas.draw_waveform(inner, &primary, max_val, phase, pal.cpu_color, 0.28, grid, 2.0);
-        }
-        PerfMetric::Memory => {
-            app.mem_hist.fill_aligned(&mut primary);
-            canvas.draw_waveform(inner, &primary, max_val, phase, pal.mem_color, 0.28, grid, 2.0);
-        }
-        PerfMetric::Gpu => {
-            app.gpu_hist.fill_aligned(&mut primary);
-            canvas.draw_waveform(inner, &primary, max_val, phase, pal.gpu_color, 0.28, grid, 2.0);
-        }
-        PerfMetric::Disk => {
-            app.disk_read_hist.fill_aligned(&mut primary);
-            app.disk_write_hist.fill_aligned(&mut secondary);
-            canvas.draw_waveform(inner, &primary, max_val, phase, pal.disk_color, 0.24, grid, 2.0);
-            canvas.draw_waveform(inner, &secondary, max_val, phase, pal.warning.lerp(pal.danger, 0.45), 0.14, None, 1.6);
-        }
-        PerfMetric::Network => {
-            app.net_recv_hist.fill_aligned(&mut primary);
-            app.net_send_hist.fill_aligned(&mut secondary);
-            canvas.draw_waveform(inner, &primary, max_val, phase, pal.net_recv_color, 0.26, grid, 2.0);
-            canvas.draw_waveform(inner, &secondary, max_val, phase, pal.net_send_color, 0.14, None, 1.6);
-        }
-    }
+            canvas.draw_text("CPU", Rect::new(inner.x, inner.y, 80.0, 28.0), TextStyle::Title, pal.text_primary, TextAlign::Left);
+            canvas.draw_text_ellipsis(&perf.cpu.model_name, Rect::new(inner.x + 68.0, inner.y + 4.0, inner.w - 230.0, 22.0), TextStyle::Body, pal.text_secondary, TextAlign::Left);
 
-    // Interactive hover crosshair & tooltip badge
-    if inner.contains(app.mouse_x, app.mouse_y) {
-        let frac = ((app.mouse_x - inner.x) / inner.w).clamp(0.0, 1.0);
-        let idx = (frac * (primary.len() - 1) as f32).round() as usize;
-        let x = inner.x + (idx as f32 / (primary.len() - 1) as f32) * inner.w;
-        canvas.draw_line(x, inner.y, x, inner.bottom(), pal.text_muted.with_alpha(0.65), 1.0);
-
-        let tip_txt = match app.active_perf {
-            PerfMetric::Disk => format!("R {} · W {}", format_rate(primary[idx] as f64), format_rate(secondary[idx] as f64)),
-            PerfMetric::Network => format!("↓ {} · ↑ {}", format_rate(primary[idx] as f64), format_rate(secondary[idx] as f64)),
-            _ => format_percent(primary[idx]),
-        };
-        let tip_w = if has_dual { 184.0 } else { 64.0 };
-        let tx = (x + 8.0).min(inner.right() - tip_w);
-        let tr_box = Rect::new(tx, inner.y + 6.0, tip_w, 24.0);
-        canvas.fill_rounded_rect(tr_box, 6.0, pal.popup_bg);
-        canvas.stroke_rounded_rect(tr_box, 6.0, accent.with_alpha(0.5), 1.0);
-        canvas.draw_text(&tip_txt, tr_box, TextStyle::MonoSmall, pal.text_primary, TextAlign::Center);
-    }
-
-    // Detailed stats section below chart
-    let detail_y = cr.bottom() + 14.0;
-    let detail_h = (area.bottom() - detail_y - 12.0).max(60.0);
-    let detail_r = Rect::new(hx, detail_y, hw, detail_h);
-    canvas.fill_rounded_rect(detail_r, 10.0, pal.card_bg);
-    canvas.stroke_rounded_rect(detail_r, 10.0, pal.card_border, 1.0);
-
-    match app.active_perf {
-        PerfMetric::Cpu => {
-            let stats = [
-                (tr(lang, "基准频率", "Base Clock"), format_freq_mhz(app.perf.cpu.base_mhz)),
-                (tr(lang, "逻辑处理器", "Logical Cores"), app.perf.cpu.logical_cores.to_string()),
-                (tr(lang, "运行时间", "Uptime"), format_uptime(app.perf.cpu.uptime_secs, lang)),
-                (tr(lang, "进程 / 线程 / 句柄", "Procs / Threads / Handles"), format!("{} / {} / {}", app.perf.cpu.process_count, app.perf.cpu.thread_count, app.perf.cpu.handle_count)),
-            ];
-            draw_stat_grid(canvas, Rect::new(detail_r.x + 14.0, detail_r.y + 12.0, hw - 28.0, 62.0), &stats, pal);
-
-            // Per-core heat bars
-            let cores = &app.perf.cpu.per_core;
-            if !cores.is_empty() && detail_h > 100.0 {
-                let grid_r = Rect::new(detail_r.x + 14.0, detail_r.y + 82.0, hw - 28.0, detail_h - 94.0);
-                let n = cores.len().min(32);
-                let cols = if n <= 4 { n } else if n <= 8 { 4 } else if n <= 16 { 8 } else { 8 };
-                let rows = n.div_ceil(cols);
-                let gap = 6.0;
-                let cw = (grid_r.w - gap * (cols - 1) as f32) / cols as f32;
-                let ch = ((grid_r.h - gap * (rows - 1) as f32) / rows as f32).min(28.0);
-                for i in 0..n {
-                    let r = i / cols;
-                    let c = i % cols;
-                    let bx = grid_r.x + c as f32 * (cw + gap);
-                    let by = grid_r.y + r as f32 * (ch + gap);
-                    let br = Rect::new(bx, by, cw, ch);
-                    let ratio = (cores[i] / 100.0).clamp(0.0, 1.0);
-                    let bar_col = pal.cpu_color.lerp(pal.danger, (ratio - 0.65).max(0.0) * 2.5);
-                    canvas.draw_progress_bar(br, ratio, pal.divider, bar_col.with_alpha(0.75), 4.0);
-                    canvas.draw_text(
-                        &format!("C{i} {:.0}%", cores[i]),
-                        br.inset(4.0, 0.0),
-                        TextStyle::MonoSmall,
-                        pal.text_primary,
-                        TextAlign::Center,
-                    );
-                }
-            }
-        }
-        PerfMetric::Memory => {
-            let m = &app.perf.memory;
-            let bar_r = Rect::new(detail_r.x + 16.0, detail_r.y + 18.0, hw - 32.0, 22.0);
-            let total = m.total_bytes.max(1) as f32;
-            let used_w = ((m.used_bytes as f32 / total) * bar_r.w).min(bar_r.w);
-            let cache_w = ((m.cached_bytes as f32 / total) * bar_r.w).min(bar_r.w - used_w);
-            canvas.fill_rounded_rect(bar_r, 6.0, pal.divider);
-            canvas.fill_rounded_rect(Rect::new(bar_r.x, bar_r.y, used_w, bar_r.h), 6.0, pal.mem_color);
-            if cache_w > 2.0 {
-                canvas.fill_rect(Rect::new(bar_r.x + used_w, bar_r.y, cache_w, bar_r.h), pal.accent.with_alpha(0.55));
-            }
-            let stats = [
-                (tr(lang, "使用中", "In Use"), format_bytes(m.used_bytes)),
-                (tr(lang, "可用内存", "Available"), format_bytes(m.available_bytes)),
-                (tr(lang, "已提交", "Committed"), format!("{} / {}", format_bytes(m.committed_bytes), format_bytes(m.commit_limit_bytes))),
-                (tr(lang, "已缓存 / 分页池 / 非分页池", "Cached / Paged / Non-paged"), format!("{} · {} · {}", format_bytes(m.cached_bytes), format_bytes(m.paged_pool_bytes), format_bytes(m.non_paged_pool_bytes))),
-            ];
-            draw_stat_grid(canvas, Rect::new(detail_r.x + 16.0, detail_r.y + 52.0, hw - 32.0, detail_h - 60.0), &stats, pal);
-        }
-        PerfMetric::Gpu => {
-            let g = &app.perf.gpu;
-            let ratio = if g.vram_total_bytes > 0 {
-                g.vram_used_bytes as f32 / g.vram_total_bytes as f32
-            } else {
-                0.0
-            };
+            let tog = Rect::new(inner.right() - 144.0, inner.y, 144.0, 26.0);
+            hits.cpu_mode_toggle = tog;
+            let hov = tog.contains(app.mouse_x, app.mouse_y);
+            canvas.fill_rounded_rect(tog, 6.0, if hov { pal.accent.with_alpha(0.24) } else { pal.input_bg });
+            canvas.stroke_rounded_rect(tog, 6.0, pal.card_border, 1.0);
             canvas.draw_text(
-                tr(lang, "专用显存占用", "Dedicated VRAM"),
-                Rect::new(detail_r.x + 16.0, detail_r.y + 14.0, 180.0, 18.0),
+                if app.cpu_show_per_core { tr(lang, "切换: 总体曲线", "View: Total") } else { tr(lang, "切换: 每核心视图", "View: Per-Core") },
+                tog,
+                TextStyle::Caption,
+                pal.accent,
+                TextAlign::Center,
+            );
+
+            let chart_area = Rect::new(inner.x, inner.y + 40.0, inner.w, (inner.h - 150.0).max(160.0));
+            if app.cpu_show_per_core && !perf.cpu.per_core.is_empty() {
+                let n = perf.cpu.per_core.len();
+                let cols = if n <= 4 { 2 } else if n <= 12 { 4 } else if n <= 24 { 6 } else { 8 };
+                let rows = n.div_ceil(cols);
+                let g = 8.0;
+                let cw = (chart_area.w - g * (cols - 1) as f32) / cols as f32;
+                let ch = ((chart_area.h - g * (rows - 1) as f32) / rows as f32).min(90.0);
+                for (i, &val) in perf.cpu.per_core.iter().enumerate() {
+                    let r = Rect::new(chart_area.x + (i % cols) as f32 * (cw + g), chart_area.y + (i / cols) as f32 * (ch + g), cw, ch);
+                    canvas.fill_rounded_rect(r, 6.0, pal.input_bg);
+                    let fill_c = if val >= app.config.cpu_crit_pct { pal.danger } else if val >= app.config.cpu_warn_pct { pal.warning } else { pal.cpu_color };
+                    canvas.draw_progress_bar(Rect::new(r.x + 8.0, r.bottom() - 12.0, r.w - 16.0, 6.0), val / 100.0, pal.divider, fill_c, 3.0);
+                    canvas.draw_text(&format!("C{i}"), Rect::new(r.x + 8.0, r.y + 6.0, 40.0, 16.0), TextStyle::Caption, pal.text_muted, TextAlign::Left);
+                    canvas.draw_text(&format_percent(val), Rect::new(r.right() - 56.0, r.y + 6.0, 48.0, 16.0), TextStyle::MonoSmall, fill_c, TextAlign::Right);
+                }
+            } else {
+                canvas.fill_rounded_rect(chart_area, 8.0, pal.input_bg);
+                canvas.draw_waveform(chart_area, &cpu_buf, 100.0, phase, pal.cpu_color, 0.25, Some(pal.divider), 1.8);
+            }
+
+            let stats_y = chart_area.bottom() + 18.0;
+            draw_kv_grid(canvas, pal, inner.x, stats_y, inner.w, &[
+                (tr(lang, "利用率", "Utilization"), format_percent(perf.cpu.total_percent)),
+                (tr(lang, "基准频率", "Base Speed"), format_freq_mhz(perf.cpu.base_mhz)),
+                (tr(lang, "逻辑核心", "Logical Cores"), perf.cpu.logical_cores.to_string()),
+                (tr(lang, "进程数", "Processes"), perf.cpu.process_count.to_string()),
+                (tr(lang, "线程数", "Threads"), perf.cpu.thread_count.to_string()),
+                (tr(lang, "句柄数", "Handles"), perf.cpu.handle_count.to_string()),
+                (tr(lang, "运行时间", "Up time"), format_uptime(perf.cpu.uptime_secs, lang)),
+                (tr(lang, "硬缺页/秒", "Hard Faults/s"), perf.memory.hard_faults_per_sec.to_string()),
+            ]);
+        }
+        PerfMetric::Memory => {
+            canvas.draw_text(tr(lang, "内存", "Memory"), Rect::new(inner.x, inner.y, 120.0, 28.0), TextStyle::Title, pal.text_primary, TextAlign::Left);
+            canvas.draw_text(&format_bytes(perf.memory.total_bytes), Rect::new(inner.right() - 160.0, inner.y + 2.0, 160.0, 24.0), TextStyle::Heading, pal.mem_color, TextAlign::Right);
+
+            let chart_area = Rect::new(inner.x, inner.y + 40.0, inner.w, (inner.h - 190.0).max(140.0));
+            canvas.fill_rounded_rect(chart_area, 8.0, pal.input_bg);
+            canvas.draw_waveform(chart_area, &mem_buf, 100.0, phase, pal.mem_color, 0.25, Some(pal.divider), 1.8);
+
+            // Composition bar
+            let comp_y = chart_area.bottom() + 14.0;
+            let bar = Rect::new(inner.x, comp_y, inner.w, 18.0);
+            canvas.fill_rounded_rect(bar, 5.0, pal.input_bg);
+            let total = perf.memory.total_bytes.max(1) as f32;
+            let used_w = bar.w * (perf.memory.used_bytes as f32 / total).clamp(0.0, 1.0);
+            let cache_w = bar.w * (perf.memory.cached_bytes as f32 / total).clamp(0.0, 1.0 - used_w / bar.w);
+            canvas.fill_rounded_rect(Rect::new(bar.x, bar.y, used_w, bar.h), 5.0, pal.mem_color);
+            if cache_w > 2.0 {
+                canvas.fill_rect(Rect::new(bar.x + used_w, bar.y, cache_w, bar.h), pal.mem_color.with_alpha(0.35));
+            }
+            canvas.draw_text(
+                tr(lang, "内存组成：使用中 (亮紫) · 备用缓存 (淡紫) · 可用 (底色)", "Composition: In-use · Cached · Free"),
+                Rect::new(inner.x, comp_y + 22.0, inner.w, 16.0),
                 TextStyle::Caption,
                 pal.text_muted,
                 TextAlign::Left,
             );
-            canvas.draw_progress_bar(
-                Rect::new(detail_r.x + 16.0, detail_r.y + 36.0, hw - 32.0, 12.0),
-                ratio,
-                pal.divider,
-                pal.gpu_color,
-                6.0,
-            );
-            let stats = [
-                (tr(lang, "专用显存", "Dedicated VRAM"), format!("{} / {}", format_bytes(g.vram_used_bytes), format_bytes(g.vram_total_bytes))),
-                (tr(lang, "共享显存上限", "Shared GPU Memory"), format_bytes(g.shared_total_bytes)),
-                (tr(lang, "引擎利用率", "Engine Usage"), format_percent(g.usage_percent)),
-                (tr(lang, "渲染架构", "UI Backend"), "DirectComposition + D2D".to_string()),
-            ];
-            draw_stat_grid(canvas, Rect::new(detail_r.x + 16.0, detail_r.y + 60.0, hw - 32.0, detail_h - 68.0), &stats, pal);
+
+            draw_kv_grid(canvas, pal, inner.x, comp_y + 48.0, inner.w, &[
+                (tr(lang, "使用中", "In use"), format_bytes(perf.memory.used_bytes)),
+                (tr(lang, "可用", "Available"), format_bytes(perf.memory.available_bytes)),
+                (tr(lang, "已缓存", "Cached"), format_bytes(perf.memory.cached_bytes)),
+                (tr(lang, "硬缺页/秒", "Hard Faults/s"), perf.memory.hard_faults_per_sec.to_string()),
+                (tr(lang, "已提交", "Committed"), format!("{} / {}", format_bytes(perf.memory.committed_bytes), format_bytes(perf.memory.commit_limit_bytes))),
+                (tr(lang, "分页池", "Paged pool"), format_bytes(perf.memory.paged_pool_bytes)),
+                (tr(lang, "非分页池", "Non-paged"), format_bytes(perf.memory.non_paged_pool_bytes)),
+                (tr(lang, "占用率", "Usage"), format_percent(perf.memory.usage_percent)),
+            ]);
         }
         PerfMetric::Disk => {
-            let d = &app.perf.disk;
-            let stats = [
-                (tr(lang, "当前读取速度", "Read Speed"), format_rate(d.read_bps)),
-                (tr(lang, "当前写入速度", "Write Speed"), format_rate(d.write_bps)),
-            ];
-            draw_stat_grid(canvas, Rect::new(detail_r.x + 16.0, detail_r.y + 10.0, hw - 32.0, 44.0), &stats, pal);
-            let mut dy = detail_r.y + 64.0;
-            for drv in d.drives.iter().take(4) {
-                if dy + 28.0 > detail_r.bottom() {
-                    break;
-                }
-                let label = if drv.label.is_empty() {
-                    drv.letter.clone()
+            canvas.draw_text(tr(lang, "磁盘与健康", "Disk & SMART"), Rect::new(inner.x, inner.y, 180.0, 28.0), TextStyle::Title, pal.text_primary, TextAlign::Left);
+
+            let tog = Rect::new(inner.right() - 156.0, inner.y, 156.0, 26.0);
+            hits.disk_mode_toggle = tog;
+            canvas.fill_rounded_rect(tog, 6.0, if tog.contains(app.mouse_x, app.mouse_y) { pal.accent.with_alpha(0.24) } else { pal.input_bg });
+            canvas.stroke_rounded_rect(tog, 6.0, pal.card_border, 1.0);
+            canvas.draw_text(
+                if app.disk_show_smart { tr(lang, "返回: 读写曲线", "View: Activity") } else { tr(lang, "查看: SMART 硬件健康", "View: SMART Health") },
+                tog,
+                TextStyle::Caption,
+                pal.disk_color,
+                TextAlign::Center,
+            );
+
+            if app.disk_show_smart {
+                let ref_btn = Rect::new(tog.x - 92.0, inner.y, 84.0, 26.0);
+                hits.smart_refresh_btn = ref_btn;
+                canvas.fill_rounded_rect(ref_btn, 6.0, if ref_btn.contains(app.mouse_x, app.mouse_y) { pal.row_hover } else { pal.input_bg });
+                canvas.stroke_rounded_rect(ref_btn, 6.0, pal.card_border, 1.0);
+                canvas.draw_text(tr(lang, "↻ 刷新 SMART", "↻ Refresh"), ref_btn, TextStyle::Caption, pal.text_secondary, TextAlign::Center);
+
+                let mut y = inner.y + 42.0;
+                if perf.disk.physical_disks.is_empty() {
+                    canvas.draw_text(
+                        tr(lang, "未读取到物理磁盘（请点击「刷新 SMART」或以管理员权限运行以查看完整属性）", "No physical disks queried yet. Click Refresh (Admin gives full ATA SMART)."),
+                        Rect::new(inner.x, y + 24.0, inner.w, 40.0),
+                        TextStyle::Body,
+                        pal.text_muted,
+                        TextAlign::Center,
+                    );
                 } else {
-                    format!("{} ({})", drv.letter, drv.label)
-                };
-                canvas.draw_text_ellipsis(&label, Rect::new(detail_r.x + 16.0, dy, 130.0, 20.0), TextStyle::Body, pal.text_primary, TextAlign::Left);
-                let ratio = drv.used_bytes as f32 / drv.total_bytes.max(1) as f32;
-                let bar_c = if ratio > 0.9 { pal.danger } else { pal.disk_color };
-                canvas.draw_progress_bar(Rect::new(detail_r.x + 150.0, dy + 6.0, (hw - 290.0).max(60.0), 8.0), ratio, pal.divider, bar_c, 4.0);
-                canvas.draw_text(
-                    &format!("{}/{}", format_bytes(drv.used_bytes), format_bytes(drv.total_bytes)),
-                    Rect::new(detail_r.right() - 134.0, dy, 118.0, 20.0),
-                    TextStyle::MonoSmall,
-                    pal.text_muted,
-                    TextAlign::Right,
-                );
-                dy += 28.0;
+                    for pd in &perf.disk.physical_disks {
+                        let card_r = Rect::new(inner.x, y, inner.w, 84.0 + (pd.attrs.len().min(4) as f32) * 18.0);
+                        if card_r.bottom() > inner.bottom() {
+                            break;
+                        }
+                        canvas.fill_rounded_rect(card_r, 8.0, pal.input_bg);
+                        canvas.draw_text_ellipsis(
+                            &format!("Disk {}: {} ({} · {})", pd.index, pd.model, pd.bus_type, format_bytes(pd.size_bytes)),
+                            Rect::new(card_r.x + 12.0, card_r.y + 8.0, card_r.w - 110.0, 20.0),
+                            TextStyle::BodyMedium,
+                            pal.text_primary,
+                            TextAlign::Left,
+                        );
+                        let (hl, hc) = if pd.health_ok { (tr(lang, "健康良好", "Healthy"), pal.success) } else { (tr(lang, "警告", "Warning"), pal.danger) };
+                        canvas.draw_badge(Rect::new(card_r.right() - 86.0, card_r.y + 8.0, 74.0, 18.0), hl, hc, hc.with_alpha(0.16));
+                        let summary = format!(
+                            "{}: {}   {}: {}   {}: {}",
+                            tr(lang, "温度", "Temp"),
+                            pd.temperature_c.map(|t| format!("{t}°C")).unwrap_or_else(|| "N/A".into()),
+                            tr(lang, "通电时间", "Power-on"),
+                            pd.power_on_hours.map(|h| format!("{h}h")).unwrap_or_else(|| "N/A".into()),
+                            tr(lang, "寿命剩余", "Wear"),
+                            pd.wear_left_pct.map(|p| format!("{p}%")).unwrap_or_else(|| "N/A".into()),
+                        );
+                        canvas.draw_text(&summary, Rect::new(card_r.x + 12.0, card_r.y + 32.0, card_r.w - 24.0, 18.0), TextStyle::MonoSmall, pal.text_secondary, TextAlign::Left);
+                        let mut ay = card_r.y + 56.0;
+                        for attr in pd.attrs.iter().take(4) {
+                            canvas.draw_text(
+                                &format!("0x{:02X} {:<22} Cur {:>3}  Worst {:>3}  Raw {}", attr.id, attr.name, attr.current, attr.worst, attr.raw_value),
+                                Rect::new(card_r.x + 12.0, ay, card_r.w - 24.0, 16.0),
+                                TextStyle::MonoSmall,
+                                pal.text_muted,
+                                TextAlign::Left,
+                            );
+                            ay += 18.0;
+                        }
+                        y = card_r.bottom() + 10.0;
+                    }
+                }
+            } else {
+                let chart_area = Rect::new(inner.x, inner.y + 40.0, inner.w, (inner.h - 190.0).max(140.0));
+                canvas.fill_rounded_rect(chart_area, 8.0, pal.input_bg);
+                canvas.draw_waveform(chart_area, &disk_buf, 100.0, phase, pal.disk_color, 0.24, Some(pal.divider), 1.8);
+
+                let mut y = chart_area.bottom() + 16.0;
+                draw_kv_grid(canvas, pal, inner.x, y, inner.w, &[
+                    (tr(lang, "活动时间", "Active time"), format_percent(perf.disk.active_percent)),
+                    (tr(lang, "读取速度", "Read speed"), format_rate(perf.disk.read_bps)),
+                    (tr(lang, "写入速度", "Write speed"), format_rate(perf.disk.write_bps)),
+                    (tr(lang, "逻辑分区", "Volumes"), perf.disk.drives.len().to_string()),
+                ]);
+                y += 66.0;
+                let max_d = ((inner.bottom() - y) / 28.0).max(0.0) as usize;
+                for d in perf.disk.drives.iter().take(max_d) {
+                    let ratio = d.used_bytes as f32 / d.total_bytes.max(1) as f32;
+                    canvas.draw_text(&format!("{} ({})", d.letter, d.label), Rect::new(inner.x, y, 160.0, 20.0), TextStyle::Caption, pal.text_primary, TextAlign::Left);
+                    canvas.draw_progress_bar(Rect::new(inner.x + 170.0, y + 6.0, (inner.w - 310.0).max(60.0), 8.0), ratio, pal.divider, if ratio > 0.9 { pal.danger } else { pal.disk_color }, 4.0);
+                    canvas.draw_text(&format!("{} / {}", format_bytes(d.used_bytes), format_bytes(d.total_bytes)), Rect::new(inner.right() - 134.0, y, 134.0, 20.0), TextStyle::MonoSmall, pal.text_muted, TextAlign::Right);
+                    y += 28.0;
+                }
             }
         }
         PerfMetric::Network => {
-            let n = &app.perf.network;
-            let stats = [
-                (tr(lang, "接收速率 (↓)", "Receive (↓)"), format_rate(n.recv_bps)),
-                (tr(lang, "发送速率 (↑)", "Send (↑)"), format_rate(n.send_bps)),
-                (tr(lang, "连接状态", "Status"), if n.connected { tr(lang, "已连接", "Connected").to_string() } else { tr(lang, "未连接", "Disconnected").to_string() }),
-                (tr(lang, "链路速度", "Link Speed"), if n.link_speed_mbps > 0 { format!("{} Mbps", n.link_speed_mbps) } else { "-".to_string() }),
-            ];
-            draw_stat_grid(canvas, Rect::new(detail_r.x + 16.0, detail_r.y + 14.0, hw - 32.0, detail_h - 24.0), &stats, pal);
+            canvas.draw_text(tr(lang, "网络", "Network"), Rect::new(inner.x, inner.y, 100.0, 28.0), TextStyle::Title, pal.text_primary, TextAlign::Left);
+            canvas.draw_text_ellipsis(&perf.network.adapter_name, Rect::new(inner.x + 86.0, inner.y + 4.0, inner.w - 96.0, 22.0), TextStyle::Body, pal.text_secondary, TextAlign::Left);
+            let chart_area = Rect::new(inner.x, inner.y + 40.0, inner.w, (inner.h - 140.0).max(160.0));
+            canvas.fill_rounded_rect(chart_area, 8.0, pal.input_bg);
+            canvas.draw_waveform(chart_area, &net_r, net_max, phase, pal.net_recv_color, 0.24, Some(pal.divider), 1.8);
+            canvas.draw_waveform(chart_area, &net_s, net_max, phase, pal.net_send_color, 0.14, None, 1.4);
+
+            draw_kv_grid(canvas, pal, inner.x, chart_area.bottom() + 18.0, inner.w, &[
+                (tr(lang, "接收速率", "Receive"), format!("{}  ({:.1} Mbps)", format_rate(perf.network.recv_bps), perf.network.recv_bps * 8.0 / 1_000_000.0)),
+                (tr(lang, "发送速率", "Send"), format!("{}  ({:.1} Mbps)", format_rate(perf.network.send_bps), perf.network.send_bps * 8.0 / 1_000_000.0)),
+                (tr(lang, "链路速度", "Link speed"), format!("{} Mbps", perf.network.link_speed_mbps)),
+                (tr(lang, "状态", "Status"), if perf.network.connected { tr(lang, "已连接", "Connected").into() } else { tr(lang, "未连接", "Disconnected").into() }),
+            ]);
         }
+        PerfMetric::Gpu => {
+            canvas.draw_text("GPU", Rect::new(inner.x, inner.y, 80.0, 28.0), TextStyle::Title, pal.text_primary, TextAlign::Left);
+            canvas.draw_text_ellipsis(&perf.gpu.name, Rect::new(inner.x + 68.0, inner.y + 4.0, inner.w - 80.0, 22.0), TextStyle::Body, pal.text_secondary, TextAlign::Left);
+            let chart_area = Rect::new(inner.x, inner.y + 40.0, inner.w, (inner.h - 140.0).max(160.0));
+            canvas.fill_rounded_rect(chart_area, 8.0, pal.input_bg);
+            canvas.draw_waveform(chart_area, &gpu_buf, 100.0, phase, pal.gpu_color, 0.25, Some(pal.divider), 1.8);
+
+            draw_kv_grid(canvas, pal, inner.x, chart_area.bottom() + 18.0, inner.w, &[
+                (tr(lang, "3D / 计算利用率", "Utilization"), format_percent(perf.gpu.usage_percent)),
+                (tr(lang, "专用显存", "Dedicated VRAM"), format!("{} / {}", format_bytes(perf.gpu.vram_used_bytes), format_bytes(perf.gpu.vram_total_bytes))),
+                (tr(lang, "共享显存", "Shared Memory"), format_bytes(perf.gpu.shared_total_bytes)),
+            ]);
+        }
+    }
+
+    app.perf_hits = hits;
+}
+
+fn draw_kv_grid(
+    canvas: &Canvas<'_>,
+    pal: &arke_core::ThemePalette,
+    x: f32,
+    y: f32,
+    w: f32,
+    pairs: &[(&str, String)],
+) {
+    let cols = if w >= 560.0 { 4 } else { 2 };
+    let cw = w / cols as f32;
+    for (i, (k, v)) in pairs.iter().enumerate() {
+        let cx = x + (i % cols) as f32 * cw;
+        let cy = y + (i / cols) as f32 * 44.0;
+        canvas.draw_text(k, Rect::new(cx, cy, cw - 12.0, 16.0), TextStyle::Caption, pal.text_muted, TextAlign::Left);
+        canvas.draw_text_ellipsis(v, Rect::new(cx, cy + 16.0, cw - 12.0, 22.0), TextStyle::MonoSmall, pal.text_primary, TextAlign::Left);
     }
 }
 
-fn draw_stat_grid(
-    canvas: &Canvas<'_>,
-    area: Rect,
-    stats: &[(&str, String)],
-    pal: &arke_core::ThemePalette,
-) {
-    let cols = 2usize;
-    let cw = area.w / cols as f32;
-    let rh = 38.0;
-    for (i, (label, value)) in stats.iter().enumerate() {
-        let r = i / cols;
-        let c = i % cols;
-        let x = area.x + c as f32 * cw;
-        let y = area.y + r as f32 * rh;
-        canvas.draw_text(label, Rect::new(x, y, cw - 12.0, 14.0), TextStyle::Caption, pal.text_muted, TextAlign::Left);
-        canvas.draw_text_ellipsis(value, Rect::new(x, y + 14.0, cw - 12.0, 20.0), TextStyle::BodyMedium, pal.text_primary, TextAlign::Left);
-    }
+fn short_rate(bps: f64) -> String {
+    format_rate(bps).replace(" /s", "").replace("/s", "")
 }
