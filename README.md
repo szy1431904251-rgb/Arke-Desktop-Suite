@@ -64,5 +64,9 @@ powershell -ExecutionPolicy Bypass -File scripts\build-suite.ps1
 
 ## 上游致谢与开源协议
 
-- **[HuhDept/WinRust](https://github.com/HuhDept/WinRust)** — `MIT OR Apache-2.0`
-- **[Ray-lea/Argus](https://github.com/Ray-lea/Argus)** — `AGPL-3.0-or-later`
+本仓库根目录与整合发布产物（`Arke-Desktop-Suite-win-x64.exe`）整体遵循 **[GNU Affero General Public License v3.0 (AGPL-3.0)](LICENSE)**：
+
+- **[HuhDept/WinRust](https://github.com/HuhDept/WinRust)**（`winrust/`）— 保留原 `MIT OR Apache-2.0` 双协议（见 `winrust/LICENSE-MIT` 与 `winrust/LICENSE-APACHE`）
+- **[Ray-lea/Argus](https://github.com/Ray-lea/Argus)**（`argus/`）— 保留原 `AGPL-3.0-or-later` 协议与第三方声明（见 `argus/LICENSE` 与 `argus/THIRD-PARTY-NOTICES.txt`）
+
+相对上游的定制改动已在上方「核心改动」及 Git 提交历史中列明。
