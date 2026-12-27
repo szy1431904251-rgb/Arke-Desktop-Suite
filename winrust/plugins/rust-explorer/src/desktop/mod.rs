@@ -358,7 +358,7 @@ fn claim_named_desktop_mutex(name: &str) -> Option<DesktopGuard> {
 
 #[cfg(test)]
 mod tests {
-    use super::{DESKTOP_SIZES, bin_query_needed, claim_named_desktop_mutex, desktop_col_spacing, desktop_row_spacing, hand_over_to_session_user};
+    use super::{DESKTOP_SIZES, bin_query_needed, claim_named_desktop_mutex, desktop_col_spacing, desktop_row_spacing, hand_over_to_session_user, parse_pc_hidden};
     use crate::{desk, desk_alpha, desk_metrics};
     use std::time::{Duration, UNIX_EPOCH};
 
