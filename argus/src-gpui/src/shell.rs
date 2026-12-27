@@ -468,7 +468,7 @@ pub(super) fn reload_external_settings(app: &Host) {
             if next.hotkey_enabled != old.hotkey_enabled || next.hotkey != old.hotkey {
                 let host_hk = app.clone();
                 let _ = app.run_on_main_thread(move || {
-                    super::hotkey::resume(&host_hk);
+                    hotkey::resume(&host_hk);
                 });
             }
             app.emit(HostEvent::ExternalSettingsReloaded);

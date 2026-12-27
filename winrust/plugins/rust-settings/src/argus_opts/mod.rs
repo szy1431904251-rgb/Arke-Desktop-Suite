@@ -483,7 +483,12 @@ pub(crate) fn run_action(id: u8) {
         3 => {
             if let Some(dir) = history_dir() {
                 let _ = std::fs::create_dir_all(&dir);
-                winrust_common::reveal(&dir.to_string_lossy());
+                let s = dir.to_string_lossy().into_owned();
+                if let Some(rx) = winrust_common::file_manager() {
+                    let _ = winrust_common::launch::executable_args(&rx, &[&s]);
+                } else {
+                    let _ = std::process::Command::new("explorer.exe").arg(&dir).spawn();
+                }
             }
         }
         _ => {}
