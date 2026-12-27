@@ -11,16 +11,13 @@ pub(crate) fn show_pill_hibernate(can_hibernate: bool, hide_opt: u32) -> bool {
 }
 
 /// The buttons of the pill; none when switched off in the bar's settings (#208), and the pill takes no room then.
-/// Only Restart (`POW_R`) is shown on the bar; Hibernate and Shut down stay in the Start menu's power row.
-/// The Windows 7 style shows only the touch keyboard here: Restart and Shut down live in Start's shut-down button.
+/// Restart, Hibernate, and Shut down are omitted from the bar and stay in the Start menu's power row.
+/// Only the touch keyboard button (`KEYB`) is shown here when enabled.
 pub(crate) fn power_keys() -> Vec<i32> {
     if win7() {
         return if opt(Opt::Keyboard) != 0 { vec![KEYB] } else { Vec::new() };
     }
-    pill_keys(opt(Opt::Keyboard) != 0, power_shown(), false, opt(Opt::PowerOrder))
-        .into_iter()
-        .filter(|&k| k != POW_S)
-        .collect()
+    pill_keys(opt(Opt::Keyboard) != 0, false, false, opt(Opt::PowerOrder))
 }
 
 /// The pill's keys: `keyboard` adds the touch keyboard, `shown` the power buttons, `hibernate` the Hibernate button,
