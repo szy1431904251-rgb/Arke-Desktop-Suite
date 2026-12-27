@@ -138,7 +138,7 @@ pub fn reset_all() {
     set_alttab_per_monitor(false);
     let _ = try_set_corners(Corners::Style);
     set_bar_opacity(100);
-    save_colors(&[u32::MAX; 7]);
+    let _ = save_colors([u32::MAX; 7]);
     let _ = windows_looks::set_windows_looks(&windows_looks::WindowsLooks::default_pair());
 }
 

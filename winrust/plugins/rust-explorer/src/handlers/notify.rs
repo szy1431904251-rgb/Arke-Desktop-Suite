@@ -146,8 +146,15 @@ pub(crate) unsafe fn on_notify(h: HWND, lp: LPARAM) -> LRESULT {
                     let r = if is_desk {
                         let px = ui::sc(desk_metrics::desktop_metrics(desktop_scale()).0).clamp(32, 96);
                         let sys_idx = {
-                            let first = put(list, LVM_GETNEXTITEM, usize::MAX, LVNI_SELECTED as isize);
-                            let idx = usize::try_from(first).ok().map(row_icon).unwrap_or(-1);
+                            let mut idx = -1;
+                            let mut cur = usize::MAX;
+                            loop {
+                                let next = put(list, LVM_GETNEXTITEM, cur, LVNI_SELECTED as isize);
+                                let Some(row) = usize::try_from(next).ok() else { break };
+                                let real = ST.with_borrow(|st| st.rows.get(row).is_some_and(|r| !r.hdr && r.name != BIN && r.name != PC_CLSID));
+                                if real { idx = row_icon(row); break; }
+                                cur = row;
+                            }
                             if idx >= 0 { idx } else { icon_of(&paths[0], paths[0].is_dir()) }
                         };
                         let bmp = desk_icons::drag_preview_bitmap(&paths[0], sys_idx, px, paths.len() > 1)
