@@ -1624,4 +1624,43 @@ mod tests {
         }
         std::fs::remove_dir_all(directory).unwrap();
     }
+
+    #[test]
+    fn reload_from_disk_picks_up_external_edits() {
+        let directory = scratch();
+        let path = directory.join("settings.json");
+        let store = SettingsStore::load(path.clone());
+        assert_eq!(store.get().theme, Theme::System);
+        assert!(store.get().history);
+        assert_eq!(store.get().history_keep_days, Some(7));
+
+        std::fs::write(
+            &path,
+            br#"{"theme":"dark","history":false,"historyKeepDays":14,"taskbarMonitor":{"enabled":true,"place":"tray"}}"#,
+        )
+        .unwrap();
+
+        let reloaded = store.reload_from_disk().unwrap();
+        assert_eq!(reloaded.theme, Theme::Dark);
+        assert!(!reloaded.history);
+        assert_eq!(reloaded.history_keep_days, Some(14));
+        assert!(reloaded.taskbar_monitor.enabled);
+        assert_eq!(reloaded.taskbar_monitor.place, Some(TaskbarPlace::Tray));
+
+        // Subsequent updates preserve externally reloaded fields.
+        let updated = store.update(|s| s.close_to_tray = false).unwrap();
+        assert_eq!(updated.theme, Theme::Dark);
+        assert!(!updated.history);
+        assert_eq!(updated.history_keep_days, Some(14));
+        assert!(updated.taskbar_monitor.enabled);
+        assert!(!updated.close_to_tray);
+
+        let disk = SettingsStore::load(path).get();
+        assert_eq!(disk.theme, Theme::Dark);
+        assert!(!disk.history);
+        assert_eq!(disk.history_keep_days, Some(14));
+        assert!(disk.taskbar_monitor.enabled);
+        assert!(!disk.close_to_tray);
+        std::fs::remove_dir_all(directory).unwrap();
+    }
 }

@@ -115,6 +115,8 @@ fn own_page(uri: &str) -> Option<Own> {
         "ms-settings:windowsupdate" => Some(Own::Page("update")),
         "ms-settings:about" => Some(Own::Page("about")),
         "ms-settings:shortcuts" | "ms-settings:keyboardshortcuts" => Some(Own::Page("shortcuts")),
+        "ms-settings:arke-desktop" => Some(Own::Page("desktop")),
+        "ms-settings:arke-taskmgr" => Some(Own::Page("argus")),
         _ => None,
     }
 }
@@ -284,6 +286,8 @@ mod tests {
         assert_eq!(own_page("ms-settings:network-mobilehotspot"), Some(Own::Page("network")));
         assert_eq!(own_page("ms-settings:windowsupdate"), Some(Own::Page("update")));
         assert_eq!(own_page("ms-settings:shortcuts"), Some(Own::Page("shortcuts")));
+        assert_eq!(own_page("ms-settings:arke-desktop"), Some(Own::Page("desktop")));
+        assert_eq!(own_page("ms-settings:arke-taskmgr"), Some(Own::Page("argus")));
         assert_eq!(own_page("ms-settings:easeofaccess"), None);
         assert_eq!(own_page("ms-settings:sound; calc"), None);
     }

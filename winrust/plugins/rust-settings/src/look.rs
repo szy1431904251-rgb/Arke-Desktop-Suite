@@ -148,12 +148,50 @@ pub(super) fn column(x: i32, left: i32, right: i32, n: usize) -> Option<usize> {
     (x >= left && x < right).then(|| ((x - left) as i64 * n as i64 / (right - left) as i64) as usize)
 }
 
+pub(super) fn suite_theme_choices() -> (Vec<String>, Option<usize>) {
+    let items = vec![
+        t!("Как в Windows (авто)", "Follow Windows (auto)", ar: "اتّباع Windows", ja: "Windows に合わせる", pt: "Seguir o Windows", zh: "跟随 Windows（自动）", es: "Seguir a Windows", de: "Windows folgen", fr: "Suivre Windows", tr: "Windows'u izle", tw: "跟隨 Windows（自動）", ko: "Windows 설정 따름", uk: "Як у Windows").into(),
+        t!("Светлая (единая)", "Light (unified)", ar: "فاتح (موحد)", ja: "ライト（統一）", pt: "Claro (unificado)", zh: "浅色（全套统一）", es: "Claro (unificado)", de: "Hell (einheitlich)", fr: "Clair (unifié)", tr: "Açık (birleşik)", tw: "淺色（全套統一）", ko: "라이트(통합)", uk: "Світла (єдина)").into(),
+        t!("Тёмная (единая)", "Dark (unified)", ar: "داكن (موحد)", ja: "ダーク（統一）", pt: "Escuro (unificado)", zh: "深色（全套统一）", es: "Oscuro (unificado)", de: "Dunkel (einheitlich)", fr: "Sombre (unifié)", tr: "Koyu (birleşik)", tw: "深色（全套統一）", ko: "다크(통합)", uk: "Темна (єдина)").into(),
+    ];
+    let cur = if st::following_windows() {
+        0
+    } else if st::style().light() {
+        1
+    } else {
+        2
+    };
+    (items, Some(cur))
+}
+
+pub(super) fn suite_theme_text() -> String {
+    let (mut list, cur) = suite_theme_choices();
+    cur.filter(|&i| i < list.len()).map(|i| list.swap_remove(i)).unwrap_or_default()
+}
+
+pub(super) fn choose_suite_theme(i: usize) {
+    let (res, argus_mode) = match i {
+        0 => (st::set_windows_looks(&st::WindowsLooks::default_pair()), "system"),
+        1 => (st::try_set_style(st::Style::Win11Light), "light"),
+        2 => (st::try_set_style(st::Style::Win11Dark), "dark"),
+        _ => return,
+    };
+    if res.is_err() {
+        write_denied_note();
+    } else {
+        argus_opts::sync_theme(argus_mode);
+        st::broadcast();
+    }
+}
+
 /// A click on the gallery's row `slot`.
 pub(super) fn pick_style(x: i32, left: i32, right: i32, slot: u8) {
     let card = column(x, left, right, GALLERY_COLS).map(|c| slot as usize / 2 * GALLERY_COLS + c);
     if let Some(&s) = card.and_then(|i| ALL.get(i)) {
         if st::try_set_style(s).is_err() {
             write_denied_note();
+        } else {
+            argus_opts::sync_theme(if s.light() { "light" } else { "dark" });
         }
     }
 }

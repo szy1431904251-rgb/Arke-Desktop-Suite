@@ -121,8 +121,11 @@ pub(crate) enum Op {
     HotPass, // asks for the hotspot's password
     UiLang, // the language of every WinRust program
     Look(u8), Aurora, Terminal, // WinRust look settings (look.rs), the Aurora backdrop toggle (glass/back.rs), the WinRust look in Windows Terminal
+    SuiteTheme, // unified Follow Windows / Light / Dark switch synced across WinRust and Argus
     BarOpt(u8), // a %APPDATA% choice of topbar, see topbar_opts
     BarFlag(u8), // a %APPDATA% toggle of topbar, see topbar_opts
+    ArgusFlag(u8), ArgusOpt(u8), // Argus Task Manager & Monitor settings, see argus_opts
+    DeskFlag(u8), DeskOpt(u8), // Desktop & File Explorer settings, see desktop_opts
     WinRustAutoUpdate, // turns WinRust's scheduled auto-update on/off
     WinRustNotifyOnly, // switch between silent auto-install and notify-before-install
     PictureScreen, LiveScreen, // which display "Choose a picture…" and the video rows act on
@@ -179,6 +182,8 @@ pub(crate) enum Cmd {
     ResetColors,
     OpenPage(usize),
     BarAction(u8),
+    ArgusAction(u8),
+    DeskAction(u8),
     UiFont,
     ResetUiFont,
     /// Opens Windows Settings > Default apps on the page of this registered app; `true`: it is already the default.

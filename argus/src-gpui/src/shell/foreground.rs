@@ -357,6 +357,14 @@ pub fn follow_visibility(window: &NativeWindow) {
     let _ = RUNTIME.host.set(window.app_handle().clone());
     watch_active_app();
     let installed = unsafe { SetWindowSubclass(hwnd, Some(procedure), 0x415247, 0) };
+    let _ = unsafe {
+        ChangeWindowMessageFilterEx(
+            hwnd,
+            super::main_wndproc::arke_settings_changed_message(),
+            MSGFLT_ALLOW,
+            None,
+        )
+    };
     let state = window_state(hwnd);
     if installed.as_bool() {
         crate::memory_report::follow(hwnd, state);

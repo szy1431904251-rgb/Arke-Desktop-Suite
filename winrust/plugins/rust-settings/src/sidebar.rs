@@ -3,11 +3,11 @@
 
 use super::*;
 
-pub(super) const NAV_TOP: i32 = 138;
-pub(super) const NAV_H: i32 = 32;
-const FOOT: i32 = 62; // the user's strip at the bottom
+pub(super) const NAV_TOP: i32 = 126;
+pub(super) const NAV_H: i32 = 29;
+const FOOT: i32 = 58; // the user's strip at the bottom
 /// Top and bottom of the search pill.
-pub(super) const SEARCH: (i32, i32) = (92, 122);
+pub(super) const SEARCH: (i32, i32) = (86, 116);
 pub(super) const NAV_SEARCH: i32 = 102;
 
 /// What the pointer is over in the sidebar.
@@ -207,7 +207,7 @@ pub(super) unsafe fn paint(mem: HDC, a: &App, t: &Theme, ch: i32, searching: boo
         }).collect();
         let pill = |i: usize, w: i32| {
             let r = row(i);
-            RECT { left: r.right - p(8) - w, top: r.top + p(6), right: r.right - p(8), bottom: r.bottom - p(6) }
+            RECT { left: r.right - p(8) - w, top: r.top + p(4), right: r.right - p(8), bottom: r.bottom - p(4) }
         };
         glass::with_canvas(mem, |g| {
             glass::card(g, lg, t, rd(24));
@@ -228,8 +228,8 @@ pub(super) unsafe fn paint(mem: HDC, a: &App, t: &Theme, ch: i32, searching: boo
         });
         ink.icon(17.0, "\u{E713}", RECT { left: lg.left + p(10), top: lg.top + p(12), right: lg.left + p(42), bottom: lg.top + p(44) }, rgb(255, 255, 255), DT_CENTER);
         let tx = lg.left + p(52);
-        ink.bold(14.0, t!("Параметры", "Settings", ar: "الإعدادات", ja: "設定", pt: "Configurações", zh: "设置", es: "Configuración", de: "Einstellungen", fr: "Paramètres", tr: "Ayarlar", tw: "設定", ko: "설정", uk: "Параметри"), RECT { left: tx, top: lg.top + p(9), right: lg.right - p(8), bottom: lg.top + p(29) }, t.fg, DT_LEFT);
-        ink.body(12.0, t!("Обзор системы", "System overview", ar: "نظرة عامة على النظام", ja: "システムの概要", pt: "Visão geral do sistema", zh: "系统概览", cs: "Přehled systému", es: "Resumen del sistema", de: "Systemübersicht", fr: "Vue d’ensemble", tr: "Sisteme genel bakış", tw: "系統概觀", ko: "시스템 개요", uk: "Огляд системи"), RECT { left: tx, top: lg.top + p(28), right: lg.right - p(8), bottom: lg.top + p(47) }, t.dim, DT_LEFT);
+        ink.bold(14.0, t!("Настройки Arke", "Arke Settings", ar: "إعدادات Arke", ja: "Arke 設定", pt: "Configurações Arke", zh: "Arke 设置", es: "Configuración Arke", de: "Arke-Einstellungen", fr: "Paramètres Arke", tr: "Arke Ayarları", tw: "Arke 設定", ko: "Arke 설정", uk: "Параметри Arke"), RECT { left: tx, top: lg.top + p(9), right: lg.right - p(8), bottom: lg.top + p(29) }, t.fg, DT_LEFT);
+        ink.body(12.0, t!("Единый центр управления", "Unified Control Center", ar: "مركز التحكم الموحد", ja: "統合コントロールセンター", pt: "Central Unificada", zh: "桌面与性能总控", cs: "Jednotné ovládání", es: "Control unificado", de: "Zentrale Steuerung", fr: "Centre unifié", tr: "Birleşik Denetim Merkezi", tw: "桌面與效能總控", ko: "통합 제어 센터", uk: "Єдиний центр керування"), RECT { left: tx, top: lg.top + p(28), right: lg.right - p(8), bottom: lg.top + p(47) }, t.dim, DT_LEFT);
         ink.icon(14.0, "\u{E721}", RECT { right: sp.left + p(30), ..sp }, t.dim, DT_CENTER);
         if !searching {
             ink.body(13.5, search_placeholder_for(lang!()), search_placeholder_rect(a.dpi), t.dim, DT_LEFT);

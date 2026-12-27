@@ -90,6 +90,7 @@ struct ShellRuntime {
     pub(super) flyout: AtomicBool,
     pub(super) desktop_monitor: AtomicBool,
     pub(super) taskbar_created_msg: OnceLock<u32>,
+    pub(super) arke_settings_msg: OnceLock<u32>,
     pub(super) dismiss: Mutex<Option<(isize, isize, isize)>>,
 }
 
@@ -123,6 +124,7 @@ impl ShellRuntime {
             flyout: AtomicBool::new(false),
             desktop_monitor: AtomicBool::new(false),
             taskbar_created_msg: OnceLock::new(),
+            arke_settings_msg: OnceLock::new(),
             dismiss: Mutex::new(None),
         }
     }
@@ -411,6 +413,66 @@ pub fn apply_language(app: &Host) {
     }
     set_tray_tooltip(app, &app_title());
     app.emit(HostEvent::LanguageChanged);
+}
+
+/// Reloads settings.json on a background thread after an external broadcast
+/// (`ArkeSettingsChanged`) and live-applies every changed group without
+/// stalling the window procedure.
+pub(super) fn reload_external_settings(app: &Host) {
+    let app = app.clone();
+    let _ = std::thread::Builder::new()
+        .name("arke-settings-reload".into())
+        .spawn(move || {
+            let old = app.settings().get();
+            let Ok(next) = app.settings().reload_from_disk() else {
+                return;
+            };
+            if next.theme != old.theme {
+                apply_theme(&app, next.theme);
+            }
+            if next.language != old.language {
+                let locale = next.language.resolve();
+                crate::catalog::set_locale(locale);
+                crate::language_plugins::leave(locale);
+                crate::updater::language_changed(&app);
+                apply_language(&app);
+            }
+            if next.taskbar_monitor != old.taskbar_monitor {
+                apply_taskbar_monitor(&app, &next.taskbar_monitor);
+            }
+            if (next.tray_visible, next.tray_icon, next.tray_card, next.tray_menu)
+                != (old.tray_visible, old.tray_icon, old.tray_card, old.tray_menu)
+            {
+                apply_tray(&next);
+            }
+            if (next.minimized_interval, next.tray_interval)
+                != (old.minimized_interval, old.tray_interval)
+            {
+                app.app().sampler.send(next.background_intervals());
+            }
+            if next.history != old.history
+                || next.history_keep_days != old.history_keep_days
+                || next.history_detail != old.history_detail
+            {
+                let dir = app.history_dir();
+                let path = dir.read().clone();
+                app.app().sampler.send(Control::SetHistoryDir(
+                    (next.history && dir.recording_allowed).then(|| path.clone()),
+                ));
+                if dir.recording_allowed {
+                    app.app()
+                        .sampler
+                        .send(Control::SetHistoryOptions(path, next.history_options()));
+                }
+            }
+            if next.hotkey_enabled != old.hotkey_enabled || next.hotkey != old.hotkey {
+                let host_hk = app.clone();
+                let _ = app.run_on_main_thread(move || {
+                    hotkey::resume(&host_hk);
+                });
+            }
+            app.emit(HostEvent::ExternalSettingsReloaded);
+        });
 }
 
 fn tray_usage(load: u8, memory: f64) -> (String, u8) {

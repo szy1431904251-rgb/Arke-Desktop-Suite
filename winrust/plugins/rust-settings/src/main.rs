@@ -23,12 +23,14 @@
 extern crate winrust_common;
 mod handlers;
 use handlers::*;
+mod argus_opts;
 mod audio;
 mod backdrop;
 mod bright;
 mod bt;
 mod chrome;
 mod default_apps;
+mod desktop_opts;
 mod disk;
 mod display;
 mod events;
@@ -98,6 +100,11 @@ fn start_page(arg: Option<&str>) -> Option<usize> {
     (!a.is_empty() && !a.eq_ignore_ascii_case("ms-settings:")).then(|| page_for(a))
 }
 
+pub(crate) fn goto_page_msg() -> u32 {
+    static M: std::sync::OnceLock<u32> = std::sync::OnceLock::new();
+    *M.get_or_init(|| unsafe { RegisterWindowMessageW(wide("ArkeSettingsGotoPage").as_ptr()) })
+}
+
 fn main() {
     winrust_common::crash::log_panics("rust-settings");
     let args: Vec<String> = winrust_common::launch::args().collect();
@@ -133,9 +140,10 @@ fn main() {
     }
     let arg1 = args.get(1).map(String::as_str);
     let start = start_page(arg1);
+    let apply_ver = arg1.and_then(winrust_common::install::parse_apply_uri);
     let class = wide("WinRustSettings");
-    // Only a plain launch (the taskbar gear or Win+I) reuses a window. A page or update URI still runs its own action.
-    let _home_instance = if start.is_none() {
+    // Reuse an already-open Arke Settings window for both plain launches and page jumps (except update apply URIs).
+    let _home_instance = if apply_ver.is_none() {
         use std::os::windows::io::{FromRawHandle, OwnedHandle};
         let name = wide(r"Local\WinRust.Settings.Home");
         unsafe {
@@ -146,6 +154,10 @@ fn main() {
             if !old.is_null() {
                 if IsIconic(old) != 0 { ShowWindowAsync(old, SW_RESTORE); }
                 SetForegroundWindow(GetLastActivePopup(old));
+                let msg = goto_page_msg();
+                if msg != 0 {
+                    PostMessageW(old, msg, start.unwrap_or(usize::MAX), 0);
+                }
                 return;
             }
             if starting { return; } // two quick clicks before the first window exists
@@ -159,7 +171,6 @@ fn main() {
         windows_sys::Win32::Graphics::GdiPlus::GdiplusStartup(&mut token, &input, null_mut()); // for the smooth rounded shapes
         SetProcessDPIAware();
         let dpi = GetDpiForSystem() as i32;
-        let apply_ver = arg1.and_then(winrust_common::install::parse_apply_uri);
         // the overview takes some labels from Display and Sound; the other pages are read after the first paint
         let (pg, lay) = (pages_for(|i| start.is_none() && i < 2), display::layout()); // read before the borrow: COM calls inside can run the window procedure
         APP.with_borrow_mut(|a| (a.pages, a.page, a.dpi, a.layout) = (pg, start.unwrap_or(0), dpi, lay));
@@ -170,7 +181,7 @@ fn main() {
         let wc = WNDCLASSW { style: 0, lpfnWndProc: Some(proc), cbClsExtra: 0, cbWndExtra: 0, hInstance: inst, hIcon: LoadIconW(inst, 1 as _), hCursor: LoadCursorW(null_mut(), IDC_ARROW), hbrBackground: null_mut(), lpszMenuName: null(), lpszClassName: class.as_ptr() };
         RegisterClassW(&wc);
         let p = winrust_common::place::centered(1010 * dpi / 96, 740 * dpi / 96);
-        let hwnd = CreateWindowExW(0, class.as_ptr(), wide(t!("Параметры", "Settings", ar: "الإعدادات", ja: "設定", pt: "Configurações", zh: "设置", es: "Configuración", de: "Einstellungen", fr: "Paramètres", tr: "Ayarlar", tw: "設定", uk: "Параметри")).as_ptr(), WS_OVERLAPPEDWINDOW | WS_CLIPCHILDREN, p.x, p.y, p.w, p.h, null_mut(), null_mut(), inst, null());
+        let hwnd = CreateWindowExW(0, class.as_ptr(), wide(t!("Arke Настройки", "Arke Settings", ar: "إعدادات Arke", ja: "Arke 設定", pt: "Configurações Arke", zh: "Arke 设置", es: "Configuración de Arke", de: "Arke-Einstellungen", fr: "Paramètres Arke", tr: "Arke Ayarları", tw: "Arke 設定", uk: "Параметри Arke")).as_ptr(), WS_OVERLAPPEDWINDOW | WS_CLIPCHILDREN, p.x, p.y, p.w, p.h, null_mut(), null_mut(), inst, null());
         frame(hwnd);
         winrust_common::icons::apply(hwnd, 1);
         MAIN.store(hwnd as isize, std::sync::atomic::Ordering::Relaxed);
@@ -333,6 +344,9 @@ mod tests {
         assert_eq!(page_for("ms-settings:windowsupdate"), WU_PAGE);
         assert_eq!(page_for("ms-settings:windowsdefender"), SECURITY_PAGE);
         assert_eq!(page_for("ms-settings:shortcuts"), SHORTCUTS_PAGE);
+        assert_eq!(page_for("desktop"), DESKTOP_PAGE);
+        assert_eq!(page_for("argus"), TASKMGR_PAGE);
+        assert_eq!(page_for("taskmgr"), TASKMGR_PAGE);
         assert_eq!(page_for("ms-settings:personalization-background"), WALL_PAGE);
         assert_eq!(page_for("ms-settings:lockscreen"), WALL_PAGE);
         assert_eq!(page_for("lockscreen"), WALL_PAGE);
