@@ -420,7 +420,8 @@ pub(crate) fn choices(id: u8) -> (Vec<String>, Option<usize>) {
         _ => return (vec![], None),
     };
     let cur = opt_index_in(&load_doc(), id);
-    (items, Some(cur.min(items.len().saturating_sub(1))))
+    let max = items.len().saturating_sub(1);
+    (items, Some(cur.min(max)))
 }
 
 pub(crate) fn choose(id: u8, i: usize) {
