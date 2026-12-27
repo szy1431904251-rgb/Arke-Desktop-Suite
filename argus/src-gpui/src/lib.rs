@@ -182,6 +182,30 @@ pub fn run() -> anyhow::Result<()> {
             }
         }
     }
+    if let Some(pos) = std::env::args().position(|arg| arg == "--lag-mark") {
+        let note = std::env::args()
+            .nth(pos + 1)
+            .filter(|s| !s.trim().is_empty() && !s.starts_with("--"))
+            .unwrap_or_else(|| "手动卡顿标记".into());
+        let paths = native_runtime::Paths::new(default_identifier());
+        let default_dir = paths.app_local_data_dir()?.join("history");
+        let settings_path = paths.app_config_dir()?.join("settings.json");
+        let history_dir = SettingsStore::load(settings_path)
+            .get()
+            .history_dir
+            .clone()
+            .unwrap_or(default_dir);
+        match argus_core::ai_report::record_lag_mark(&history_dir, &note, None) {
+            Ok(mark) => {
+                println!("{}", mark.timestamp_ms);
+                std::process::exit(0);
+            }
+            Err(err) => {
+                eprintln!("{err}");
+                std::process::exit(1);
+            }
+        }
+    }
     #[cfg(windows)]
     if let Some(code) = graphics_startup::presentation::run_mode() {
         std::process::exit(code);

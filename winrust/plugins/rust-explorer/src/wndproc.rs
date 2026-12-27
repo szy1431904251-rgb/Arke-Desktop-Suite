@@ -19,6 +19,18 @@ pub(crate) unsafe extern "system" fn proc(h: HWND, m: u32, wp: WPARAM, lp: LPARA
             if icons_only::reload() { icons_only::apply(h); }
             return 0;
         }
+        if m != WM_NULL && m == desktop::opts_changed_msg() {
+            if desk() {
+                desktop::reload_external_opts(h);
+            } else {
+                load_show_hidden();
+                ui::nav_icons::reload();
+                preview::reset_off_cache();
+                ui::restyle(h);
+                reload_kept(h);
+            }
+            return 0;
+        }
         if m == WM_SETTINGCHANGE && icons_only::reload() { icons_only::apply(h); }
         // Explorer can run without topbar. Desktop labels have a separate Windows font.
         let style_changed = m == winrust_common::style::msg()

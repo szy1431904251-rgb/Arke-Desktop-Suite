@@ -195,6 +195,8 @@ pub enum HostEvent {
     /// A failure to write the history ended or changed its cause
     /// (`history::write_failures_changed`): what the settings say of it is old.
     HistorySavingChanged,
+    /// Settings on disk were updated externally by Arke Control Center.
+    ExternalSettingsReloaded,
     TestControl(serde_json::Value),
 }
 
@@ -225,6 +227,7 @@ impl HostEvent {
             Self::SettingsNotSaved { .. } => "argus-settings-not-saved",
             Self::HistoryNotSaved(_) => "argus-history-not-saved",
             Self::HistorySavingChanged => "argus-history-saving-changed",
+            Self::ExternalSettingsReloaded => "argus-external-settings",
             Self::TestControl(_) => "test-control",
         }
     }
@@ -241,6 +244,10 @@ impl HostEvent {
                 | (Self::TaskbarAdjust, Self::TaskbarAdjust)
                 | (Self::HistoryNotSaved(_), Self::HistoryNotSaved(_))
                 | (Self::HistorySavingChanged, Self::HistorySavingChanged)
+                | (
+                    Self::ExternalSettingsReloaded,
+                    Self::ExternalSettingsReloaded
+                )
         )
     }
 }

@@ -205,6 +205,34 @@ impl SettingsStore {
         self.retired.store(true, Ordering::Release);
     }
 
+    /// Re-reads settings written externally (e.g. by Arke Control Center) while
+    /// keeping `saving` locked so concurrent saves do not clobber the reload.
+    pub fn reload_from_disk(&self) -> std::io::Result<Settings> {
+        self.writable()?;
+        let mut written = self.saving.lock().unwrap();
+        if self.retired.load(Ordering::Acquire) {
+            return Ok(self.get());
+        }
+        let started = Instant::now();
+        let saved = read(
+            &self.path,
+            Duration::from_millis(500),
+            || std::fs::read(&self.path),
+            |pause| {
+                std::thread::sleep(pause);
+                started.elapsed()
+            },
+        )?;
+        let mut next = saved.unwrap_or_default();
+        next.migrate();
+        let mut current = self.current.lock().unwrap();
+        current.since_copy.clear();
+        current.revision += 1;
+        current.settings = next.clone();
+        *written = current.revision;
+        Ok(next)
+    }
+
     /// Writes the file, for the holder of `saving`.
     fn put(&self, settings: &Settings) -> std::io::Result<()> {
         if self.retired.load(Ordering::Acquire) {

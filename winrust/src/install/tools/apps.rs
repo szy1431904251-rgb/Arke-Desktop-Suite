@@ -2,7 +2,8 @@ use super::*;
 use winrust_common::assoc::{PV_APP, PV_EXTS, PV_PROG};
 
 pub(crate) fn st_install() -> Result<(), String> {
-    let r = tool_install("rust-settings.exe", &st_dir(), Some("WinRust Settings")).and_then(|_| tool_install("rs-wallpaper.exe", &st_dir(), None));
+    let _ = fs::remove_file(start_lnk("WinRust Settings"));
+    let r = tool_install("rust-settings.exe", &st_dir(), Some("Arke Settings")).and_then(|_| tool_install("rs-wallpaper.exe", &st_dir(), None));
     // the update ended a playing video wallpaper: start it again (it exits at once when none is chosen)
     let player = st_dir().join("rs-wallpaper.exe");
     if player.is_file() {
@@ -21,7 +22,8 @@ pub(crate) fn st_uninstall() -> Result<(), String> {
     i18n::proc::kill_exe(&st_dir().join("rs-wallpaper.exe"));
     soft("Windows Terminal", i18n::terminal::disable().map_err(|e| e.to_string()));
     let _ = run("reg", &["delete", r"HKCU\Software\Microsoft\Windows\CurrentVersion\Run", "/v", "WinRustWallpaper", "/f"]);
-    tool_remove("rust-settings.exe", &st_dir(), Some("WinRust Settings")); // also ends the night-light helper (same exe)
+    let _ = fs::remove_file(start_lnk("WinRust Settings"));
+    tool_remove("rust-settings.exe", &st_dir(), Some("Arke Settings")); // also ends the night-light helper (same exe)
     // what the night-light switch left for the user: its autostart value and its setting
     let _ = run("reg", &["delete", r"HKCU\Software\Microsoft\Windows\CurrentVersion\Run", "/v", "WinRustNightLight", "/f"]);
     let _ = run("reg", &["delete", r"HKCU\Software\WinRust\NightLight", "/f"]);

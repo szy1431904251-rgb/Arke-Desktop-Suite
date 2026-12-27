@@ -108,6 +108,26 @@ pub(super) fn taskbar_created_message() -> u32 {
         .get_or_init(|| unsafe { RegisterWindowMessageW(w!("TaskbarCreated")) })
 }
 
+pub(super) fn arke_settings_changed_message() -> u32 {
+    *RUNTIME
+        .arke_settings_msg
+        .get_or_init(|| unsafe { RegisterWindowMessageW(w!("ArkeSettingsChanged")) })
+}
+
+fn arke_settings_exe() -> Option<std::path::PathBuf> {
+    std::env::var_os("ProgramFiles")
+        .map(|p| std::path::PathBuf::from(p).join(r"rust-settings\rust-settings.exe"))
+        .filter(|p| p.is_file())
+}
+
+fn arke_settings_label() -> &'static str {
+    match argus_core::i18n::locale() {
+        argus_core::i18n::Locale::ZhCn => "Arke 总设置",
+        argus_core::i18n::Locale::ZhTw => "Arke 總設定",
+        _ => "Arke Settings",
+    }
+}
+
 fn tray_menu(app: &Host, hwnd: HWND) {
     unsafe {
         let Ok(menu) = CreatePopupMenu() else {
@@ -119,6 +139,11 @@ fn tray_menu(app: &Host, hwnd: HWND) {
         if let Some(version) = RUNTIME.update.lock().unwrap().as_deref() {
             let text = wide(&tr!("tray.update", version = version));
             let _ = AppendMenuW(menu, MF_STRING, 2, PCWSTR(text.as_ptr()));
+        }
+        let settings_exe = arke_settings_exe();
+        if settings_exe.is_some() {
+            let text = wide(arke_settings_label());
+            let _ = AppendMenuW(menu, MF_STRING, 4, PCWSTR(text.as_ptr()));
         }
         let _ = AppendMenuW(menu, MF_SEPARATOR, 0, PCWSTR::null());
         let _ = AppendMenuW(menu, MF_STRING, 3, PCWSTR(quit.as_ptr()));
@@ -143,6 +168,11 @@ fn tray_menu(app: &Host, hwnd: HWND) {
             2 => {
                 show_main(app);
                 app.emit(HostEvent::ShowUpdate);
+            }
+            4 => {
+                if let Some(exe) = settings_exe {
+                    let _ = std::process::Command::new(exe).arg("argus").spawn();
+                }
             }
             3 => app.exit(0),
             _ => {}
@@ -455,6 +485,10 @@ pub(super) unsafe extern "system" fn procedure(
             && let Some(worker) = RUNTIME.tray.lock().unwrap().clone()
         {
             worker.recreate();
+        }
+        if message != 0 && message == arke_settings_changed_message() {
+            super::reload_external_settings(app);
+            return LRESULT(0);
         }
         if message == TRAY_MESSAGE {
             tray_callback(app, hwnd, w, l);

@@ -560,6 +560,14 @@ impl Desktop {
                     self.history_not_saved(failure, window, cx);
                 }
                 HostEvent::HistorySavingChanged => self.history_saving_changed(window, cx),
+                HostEvent::ExternalSettingsReloaded => {
+                    self.held.settings = crate::commands::get_settings(&self.host);
+                    self.sync_monitors(Some(window), cx);
+                    self.restyle_monitors(cx);
+                    self.restyle_rules(cx);
+                    self.restyle_editor(cx);
+                    changed = true;
+                }
             }
             super::trace_work(trace_name, what.as_deref(), started);
         }

@@ -106,7 +106,14 @@ pub(crate) fn pages_for(build: impl Fn(usize) -> bool) -> Vec<Page> {
         Page {
             title: t!("Персонализация", "Personalization", ja: "個人用設定", pt: "Personalização", zh: "个性化", es: "Personalización", de: "Personalisierung", fr: "Personnalisation", tr: "Kişiselleştirme", tw: "個人化", ko: "개인 설정", uk: "Персоналізація", ar: "التخصيص").into(),
             rows: rows(PERSONAL_PAGE, &|| {
-                let mut rows = vec![head(t!("Стиль WinRust", "WinRust style", ja: "WinRust のスタイル", pt: "Estilo WinRust", zh: "WinRust 风格", es: "Estilo WinRust", de: "WinRust-Stil", fr: "Style WinRust", tr: "WinRust stili", tw: "WinRust 風格", ko: "WinRust 스타일", uk: "Стиль WinRust", ar: "نمط WinRust"))];
+                let mut rows = vec![
+                    head(t!("Единый вид Arke", "Arke Unified Appearance", zh: "Arke 统一外观", tw: "Arke 統一外觀", ja: "Arke 統一テーマ")),
+                    Row::Cycle(
+                        t!("Тема пакета (WinRust + Argus)", "Suite theme mode", zh: "套件主题模式（任务栏/资源管理器/任务管理器同步）", tw: "套件主題模式（全套同步）", ja: "スイート テーマ モード").into(),
+                        look::suite_theme_text,
+                        Op::SuiteTheme,
+                    ),
+                ];
                 rows.extend((0..look::GALLERY_SLOTS).map(Row::Styles));
                 rows.push(head(t!("Свои цвета", "Your colors", ar: "ألوانك", ja: "カスタム カラー", pt: "Suas cores", zh: "自定义颜色", es: "Tus colores", de: "Eigene Farben", fr: "Vos couleurs", tr: "Renkleriniz", tw: "自訂色彩", ko: "사용자 색상", uk: "Власні кольори")));
                 rows.extend((0..2).map(Row::Swatches));
@@ -145,10 +152,12 @@ pub(crate) fn pages_for(build: impl Fn(usize) -> bool) -> Vec<Page> {
             }),
         },
         Page { title: t!("Панель задач", "Topbar", ar: "Topbar", ja: "トップバー", pt: "Topbar", zh: "任务栏", es: "Barra superior", de: "Topbar", fr: "Barre supérieure", tr: "Üst çubuk", tw: "工作列", ko: "상단 표시줄", uk: "Панель завдань").into(), rows: rows(TOPBAR_PAGE, &topbar_opts::rows) },
+        Page { title: t!("Рабочий стол и Проводник", "Desktop & Explorer", zh: "桌面与文件管理", tw: "桌面與檔案管理", ja: "デスクトップとエクスプローラー").into(), rows: rows(DESKTOP_PAGE, &desktop_opts::rows) },
+        Page { title: t!("Диспетчер задач и монитор", "Task Manager & Monitor", zh: "任务管理器与监控", tw: "工作管理員與監控", ja: "タスク マネージャーと監視").into(), rows: rows(TASKMGR_PAGE, &argus_opts::rows) },
         Page { title: t!("Меню правой кнопки", "Right-click menu", ar: "قائمة النقر بزر الماوس الأيمن", ja: "右クリック メニュー", pt: "Menu do botão direito", zh: "右键菜单", es: "Menú contextual", de: "Kontextmenü", fr: "Menu contextuel", tr: "Sağ tık menüsü", tw: "右鍵選單", ko: "마우스 오른쪽 버튼 메뉴", uk: "Меню правої кнопки").into(), rows: rows(MENU_PAGE, &menu_rows) },
         Page { title: t!("Безопасность", "Security", ar: "الأمان", ja: "セキュリティ", pt: "Segurança", zh: "安全", es: "Seguridad", de: "Sicherheit", fr: "Sécurité", tr: "Güvenlik", tw: "安全性", ko: "보안", uk: "Безпека").into(), rows: rows(SECURITY_PAGE, &security::rows) },
         Page { title: t!("Горячие клавиши", "Shortcuts", ar: "الاختصارات", ja: "ショートカット", pt: "Atalhos", zh: "快捷键", es: "Atajos", tw: "快速鍵", uk: "Гарячі клавіші", fr: "Raccourcis", de: "Tastenkürzel", tr: "Kısayollar").into(), rows: rows(SHORTCUTS_PAGE, &shortcuts_rows) },
-        Page { title: t!("Обновления WinRust", "WinRust Updates", ar: "تحديثات WinRust", ja: "WinRust 更新", pt: "Atualizações do WinRust", zh: "WinRust 更新", es: "Actualizaciones de WinRust", de: "WinRust-Updates", fr: "Mises à jour WinRust", tr: "WinRust Güncellemeleri", tw: "WinRust 更新", ko: "WinRust 업데이트", uk: "Оновлення WinRust").into(), rows: rows(WINRUST_UPDATE_PAGE, &winrust_update_rows) },
+        Page { title: t!("Обновления Arke", "Arke Updates", ar: "تحديثات Arke", ja: "Arke 更新", pt: "Atualizações do Arke", zh: "Arke 更新", es: "Actualizaciones de Arke", de: "Arke-Updates", fr: "Mises à jour Arke", tr: "Arke Güncellemeleri", tw: "Arke 更新", ko: "Arke 업데이트", uk: "Оновлення Arke").into(), rows: rows(WINRUST_UPDATE_PAGE, &winrust_update_rows) },
         Page {
             title: t!("О системе", "About", ja: "バージョン情報", pt: "Sobre", zh: "关于", es: "Acerca de", de: "Info", fr: "À propos", tr: "Hakkında", tw: "關於", ko: "정보", uk: "Про систему", ar: "حول").into(),
             rows: rows(ABOUT_PAGE, &|| {
@@ -164,9 +173,16 @@ pub(crate) fn pages_for(build: impl Fn(usize) -> bool) -> Vec<Page> {
                     Row::Info(t!("Выпуск", "Edition", ar: "الطبعة", ja: "エディション", pt: "Edição", zh: "发行版", es: "Edición", fr: "Édition", tr: "Sürüm", tw: "發行版本", uk: "Випуск").into(), os_name(&reg("ProductName"), build)),
                     Row::Info(t!("Версия", "Version", ar: "الإصدار", ja: "バージョン", pt: "Versão", zh: "版本", es: "Versión", tr: "Versiyon", tw: "版本", uk: "Версія", fr: "Version", de: "Version", tr: "Sürüm").into(), reg("DisplayVersion")),
                     Row::Info(t!("Сборка", "Build", ar: "البنية", ja: "ビルド", pt: "Compilação", zh: "内部版本", es: "Compilación", fr: "Numéro de build", tr: "Derleme", tw: "組建", uk: "Збірка").into(), reg("CurrentBuild")),
-                    head("WinRust"),
+                    head("Arke Desktop Suite"),
                     Row::Info(t!("Версия", "Version", ar: "الإصدار", ja: "バージョン", pt: "Versão", zh: "版本", es: "Versión", tr: "Versiyon", tw: "版本", uk: "Версія", fr: "Version", de: "Version", tr: "Sürüm").into(), winrust_version()),
-                    // About keeps installed version visible; update controls live on the WinRust Updates page.
+                    Row::Info(
+                        t!("Диспетчер задач Argus", "Argus Task Manager", zh: "Argus 任务管理器", tw: "Argus 工作管理員").into(),
+                        if argus_opts::argus_exe().is_some() {
+                            t!("Установлен", "Installed", zh: "已集成", tw: "已整合").into()
+                        } else {
+                            t!("Не установлен", "Not installed", zh: "未安装", tw: "未安裝").into()
+                        },
+                    ),
                 ]);
                 rows
             }),

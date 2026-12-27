@@ -97,6 +97,12 @@ pub(crate) unsafe fn run_cmd(hwnd: HWND, label: &str, cmd: Cmd) {
             if let Some(m) = topbar_opts::editors::run_action(hwnd, id) { say(m); }
             if matches!(id, 0 | 5 | 6 | 10..=25 | 30..=45) { refresh_page(hwnd); }
         }
+        Cmd::ArgusAction(id) => {
+            argus_opts::run_action(id);
+        }
+        Cmd::DeskAction(id) => {
+            desktop_opts::run_action(id);
+        }
         Cmd::UiFont => {
             let cur = winrust_common::style::ui_face();
             if let Some(name) = pick_ui_font(hwnd, cur) {

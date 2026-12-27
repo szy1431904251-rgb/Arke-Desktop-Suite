@@ -127,6 +127,32 @@ static PC_HIDDEN_CACHE: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU
 static DESKTOP_SCALE_CACHE: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
 static DESKTOP_LABEL_CACHE: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
 
+/// Broadcast message sent by Arke Control Center when desktop or explorer options change.
+pub(crate) fn opts_changed_msg() -> u32 {
+    static MSG: std::sync::OnceLock<u32> = std::sync::OnceLock::new();
+    *MSG.get_or_init(|| unsafe { RegisterWindowMessageW(w("WinRustExplorerOptsChanged").as_ptr()) })
+}
+
+/// Drops cached desktop settings and re-applies visibility, icon size, label shadows, and layout live.
+#[allow(unsafe_op_in_unsafe_fn)]
+pub(super) unsafe fn reload_external_opts(h: HWND) {
+    BIN_HIDDEN_CACHE.store(0, Relaxed);
+    PC_HIDDEN_CACHE.store(0, Relaxed);
+    DESKTOP_SCALE_CACHE.store(0, Relaxed);
+    DESKTOP_LABEL_CACHE.store(0, Relaxed);
+    let list = ST.with_borrow(|st| st.list);
+    if !list.is_null() {
+        let hide = icons_hidden();
+        if !hide { place_desk_list(list); }
+        ShowWindow(list, if hide { SW_HIDE } else { SW_SHOW });
+        apply_icon_size(list);
+        shadow::sync_desktop(h, list, true);
+    }
+    reload_kept(h);
+    fences::refresh_look();
+    InvalidateRect(h, ptr::null(), 1);
+}
+
 pub(super) fn bin_hidden() -> bool {
     match BIN_HIDDEN_CACHE.load(Relaxed) {
         1 => false,

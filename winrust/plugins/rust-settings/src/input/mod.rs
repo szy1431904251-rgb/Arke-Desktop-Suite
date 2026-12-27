@@ -164,6 +164,8 @@ pub(super) unsafe fn display_or_mute(_hwnd: HWND, op: Op) {
             }
         }
         Op::BarFlag(id) => topbar_opts::toggle_flag(id),
+        Op::ArgusFlag(id) => argus_opts::toggle_flag(id),
+        Op::DeskFlag(id) => desktop_opts::toggle_flag(id),
         Op::Terminal => {
             use winrust_common::terminal;
             let done = if terminal::enabled() {

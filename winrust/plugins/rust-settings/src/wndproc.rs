@@ -62,6 +62,16 @@ unsafe fn handle(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
             }
             return 0;
         }
+        if msg != 0 && msg == goto_page_msg() {
+            if wp == usize::MAX {
+                security::close_view();
+                topbar_opts::go_cards();
+                go_home(hwnd);
+            } else if wp < APP.with_borrow(|a| a.pages.len()) {
+                goto(hwnd, wp);
+            }
+            return 0;
+        }
         match msg {
             WM_PAINT => {
                 paint(hwnd);

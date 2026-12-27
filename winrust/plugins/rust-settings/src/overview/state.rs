@@ -37,6 +37,8 @@ pub(super) struct Snap {
     pub(super) secure: Option<bool>,
     pub(super) shortcuts: usize,
     pub(super) checked: Option<String>, // the day Windows last looked for updates
+    pub(super) argus_on: bool,
+    pub(super) argus_summary: String,
 }
 
 thread_local! {
@@ -57,6 +59,7 @@ impl Snap {
         let sys = std::env::var("SystemDrive").ok().and_then(|s| s.chars().next()).filter(char::is_ascii_alphabetic).map(|c| c.to_ascii_uppercase()).unwrap_or('C');
         let drives = power::drives();
         let disk = drives.iter().find(|d| d.0 == sys).or(drives.first()).copied();
+        let (argus_on, argus_summary) = argus_opts::overview_summary();
         Snap {
             net,
             disk,
@@ -70,6 +73,8 @@ impl Snap {
                 sc::ALL.iter().filter(|a| tools.contains(&a.tool()) && !sc::get(**a).is_none()).count()
             },
             checked: wu::last_check(),
+            argus_on,
+            argus_summary,
         }
     }
 }
@@ -140,6 +145,7 @@ pub(crate) fn badge(page: usize) -> Option<Badge> {
                 n => Badge::Plain(n.to_string()),
             })
         }
+        TASKMGR_PAGE => SNAP.with_borrow(|s| s.argus_on.then(|| Badge::Good(t!("ВКЛ", "ON", zh: "已开", tw: "已開").into()))),
         SECURITY_PAGE => SNAP.with_borrow(|s| s.secure).map(|ok| if ok { Badge::Ok } else { Badge::Warn }),
         _ => None,
     }

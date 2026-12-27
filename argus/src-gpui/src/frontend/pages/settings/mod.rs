@@ -219,6 +219,45 @@ impl Desktop {
         let mut cards: Vec<SectionCard> = vec![];
         match section {
             "language" => {
+                if let Some(exe) = std::env::var_os("ProgramFiles")
+                    .map(|p| std::path::PathBuf::from(p).join(r"rust-settings\rust-settings.exe"))
+                    .filter(|p| p.is_file())
+                {
+                    let (title, desc, btn_label) = match argus_core::i18n::locale() {
+                        argus_core::i18n::Locale::ZhCn => (
+                            "Arke 总设置".to_owned(),
+                            "统一管理主题、语言、任务栏、桌面与性能监控，修改实时生效".to_owned(),
+                            "打开 Arke 总设置",
+                        ),
+                        argus_core::i18n::Locale::ZhTw => (
+                            "Arke 總設定".to_owned(),
+                            "統一管理主題、語言、工作列、桌面與效能監控，修改即時生效".to_owned(),
+                            "開啟 Arke 總設定",
+                        ),
+                        _ => (
+                            "Arke Control Center".to_owned(),
+                            "Manage theme, language, taskbar, desktop, and monitoring in one place with live sync".to_owned(),
+                            "Open Arke Settings",
+                        ),
+                    };
+                    let open_btn = self
+                        .btn("open-arke-settings", btn_label, None, Tone::Accent)
+                        .on_click(move |_, _, _| {
+                            let _ = std::process::Command::new(&exe).arg("argus").spawn();
+                        })
+                        .into_any_element();
+                    cards.push(SectionCard::new(
+                        self.setting(
+                            "arkeControlCenter",
+                            self.glyph("SettingsIcon"),
+                            title.clone(),
+                            Some(desc.clone().into_any_element()),
+                            None,
+                            vec![open_btn],
+                        ),
+                        [title, desc],
+                    ));
+                }
                 let lang_title = label("settings.language.title");
                 cards.push(SectionCard::new(
                     self.setting(

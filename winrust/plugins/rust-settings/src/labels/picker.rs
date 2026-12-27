@@ -5,7 +5,7 @@ use crate::*;
 
 /// Rows whose value is picked from a list (the others act on a click). Screen modes need a second screen.
 pub(crate) fn listed(op: Op) -> bool {
-    matches!(op, Op::Res | Op::Hz | Op::Orient | Op::Scale | Op::Monitor | Op::Plan | Op::PowerMode | Op::Screen | Op::Sleep | Op::Lid { .. } | Op::SaverAt | Op::OutDev | Op::InDev | Op::AppOut(_) | Op::Night | Op::UiLang | Op::Look(_) | Op::BarOpt(_) | Op::PictureScreen | Op::LiveScreen | Op::DnsAdapter | Op::DnsPreset)
+    matches!(op, Op::Res | Op::Hz | Op::Orient | Op::Scale | Op::Monitor | Op::Plan | Op::PowerMode | Op::Screen | Op::Sleep | Op::Lid { .. } | Op::SaverAt | Op::OutDev | Op::InDev | Op::AppOut(_) | Op::Night | Op::UiLang | Op::Look(_) | Op::SuiteTheme | Op::BarOpt(_) | Op::ArgusOpt(_) | Op::DeskOpt(_) | Op::PictureScreen | Op::LiveScreen | Op::DnsAdapter | Op::DnsPreset)
         || (matches!(op, Op::Topology) && display::connected() > 1)
 }
 
@@ -14,7 +14,10 @@ pub(crate) fn choices(op: Op) -> Option<(Vec<String>, Option<usize>)> {
     let list = match op {
         Op::UiLang => (LANGS.iter().map(|l| l.name().to_string()).collect(), LANGS.iter().position(|l| *l == lang!())),
         Op::Look(id) => look::choices(id),
+        Op::SuiteTheme => look::suite_theme_choices(),
         Op::BarOpt(id) => topbar_opts::choices(id),
+        Op::ArgusOpt(id) => argus_opts::choices(id),
+        Op::DeskOpt(id) => desktop_opts::choices(id),
         Op::PictureScreen => backdrop::choices(),
         Op::LiveScreen => live::screen_choices(),
         Op::Res => {
@@ -91,13 +94,17 @@ pub(crate) unsafe fn choose(hwnd: HWND, op: Op, i: usize) {
             bright::refresh(ping);
         },
         (Op::Look(id), _) => look::choose(id, i),
+        (Op::SuiteTheme, _) => look::choose_suite_theme(i),
         (Op::BarOpt(id), _) => topbar_opts::choose(id, i),
+        (Op::ArgusOpt(id), _) => argus_opts::choose(id, i),
+        (Op::DeskOpt(id), _) => desktop_opts::choose(id, i),
         (Op::PictureScreen, _) => backdrop::pick(i),
         (Op::LiveScreen, _) => live::pick_screen(i),
         (Op::UiLang, _) => {
             if let Some(&l) = LANGS.get(i) {
                 if l != lang!() {
                     let written = winrust_common::set_lang(l);
+                    argus_opts::sync_lang(l);
                     // the titles and rows of this window are read again right away; the other programs follow the broadcast
                     let p = pages(); // outside the borrow, as in refresh_page
                     APP.with_borrow_mut(|a| a.pages = p);

@@ -282,8 +282,8 @@ fn step_page(cur: usize, len: usize, up: bool, visible: impl Fn(usize) -> bool) 
 #[test]
 fn arrow_keys_skip_hidden_topbar_page() {
     let vis = |i| page_visible_with(i, false);
-    assert_eq!(step_page(WALL_PAGE, PAGE_KEYS.len(), false, vis), MENU_PAGE);
-    assert_eq!(step_page(MENU_PAGE, PAGE_KEYS.len(), true, vis), WALL_PAGE);
+    assert_eq!(step_page(WALL_PAGE, PAGE_KEYS.len(), false, vis), DESKTOP_PAGE);
+    assert_eq!(step_page(DESKTOP_PAGE, PAGE_KEYS.len(), true, vis), WALL_PAGE);
     assert_eq!(step_page(0, PAGE_KEYS.len(), true, vis), 0);
     assert_eq!(step_page(PAGE_KEYS.len() - 1, PAGE_KEYS.len(), false, vis), PAGE_KEYS.len() - 1);
 }
