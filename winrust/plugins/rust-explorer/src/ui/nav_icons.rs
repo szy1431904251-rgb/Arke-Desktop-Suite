@@ -77,7 +77,13 @@ fn read(path: &Path) -> i32 {
         Source::Glyph => -1,
         Source::Bin => icon_of(&path.to_path_buf(), true),
         Source::Stock(id) => stock_icon(id),
-        Source::Shell(p) if p == path => on_disk(),
+        Source::Shell(p) if p == path => {
+            if let Some(clsid) = nav_pins::cloud_roots().into_iter().find(|c| pins::same_path(&c.path, path)).and_then(|c| c.clsid) {
+                let shell = place_icon(&format!("::{clsid}"));
+                if shell >= 0 { return shell; }
+            }
+            on_disk()
+        }
         Source::Shell(p) => match place_icon(&p.to_string_lossy()) {
             -1 if path.is_absolute() && !path.starts_with(r"\\") => on_disk(), // OneDrive's place is there only while it is signed in
             i => i,

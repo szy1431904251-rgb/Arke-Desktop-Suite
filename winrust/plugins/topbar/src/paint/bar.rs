@@ -38,6 +38,7 @@ pub(crate) unsafe fn paint(hwnd: HWND) {
         if per_pixel { BG_SNAP.with(|s| background(bits, cr.right, h, &mut s.borrow_mut())); }
     }
     let _pm = winrust_common::dwrite::premultiplied_scope(!style().glass() && alpha < 255);
+    SetPropW(hwnd, wide("ArkeBarLight").as_ptr(), if style().light() { 2usize as _ } else { 1usize as _ });
     SetBkMode(dc, TRANSPARENT as i32);
     let [f_txt, f_small, f_glyph, f_bold] = bar_fonts();
     let of = SelectObject(dc, f_txt);

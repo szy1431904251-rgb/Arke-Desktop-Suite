@@ -165,6 +165,120 @@ pub(crate) unsafe fn ensure_cached(idx: i32, px: i32) -> *mut GpBitmap {
     gp
 }
 
+/// Returns a copy of the cached premultiplied ARGB pixels for system icon `idx` at `px`.
+pub(crate) unsafe fn copy_cached_pixels(idx: i32, px: i32) -> Option<Vec<u32>> {
+    if idx < 0 || px <= 0 { return None; }
+    let gp = ensure_cached(idx, px);
+    if gp.is_null() { return None; }
+    CACHE.with_borrow(|m| m.get(&idx).filter(|c| c.px == px).map(|c| c._buf.to_vec()))
+}
+
+fn premul_scale(px: u32, num: u32) -> u32 {
+    let [a, r, g, b] = px.to_be_bytes();
+    let s = |c: u8| ((c as u32 * num + 127) / 255).min(255) as u8;
+    u32::from_be_bytes([s(a), s(r), s(g), s(b)])
+}
+
+fn src_over(dst: u32, src: u32) -> u32 {
+    let [sa, sr, sg, sb] = src.to_be_bytes();
+    if sa == 0 { return dst; }
+    if sa == 255 { return src; }
+    let [da, dr, dg, db] = dst.to_be_bytes();
+    let inv = (255 - sa) as u32;
+    let mix = |s: u8, d: u8| (s as u32 + (d as u32 * inv + 127) / 255).min(255) as u8;
+    u32::from_be_bytes([mix(sa, da), mix(sr, dr), mix(sg, dg), mix(sb, db)])
+}
+
+/// Composes a transparent premultiplied ARGB drag image (`(w, h, pixels)`) with a subtle translucent white
+/// silhouette outline around non-transparent pixels. Transparent regions remain `0x0000_0000`.
+pub fn compose_drag_bitmap(src: &[u32], px: i32, pad: i32, multi: bool) -> (i32, i32, Vec<u32>) {
+    let px = px.max(1);
+    let pad = pad.max(2);
+    let (w, h) = (px + 2 * pad, px + 2 * pad);
+    let mut inner = vec![0u32; (w * h) as usize];
+    if multi {
+        let ox = pad - 2;
+        let oy = pad - 2;
+        for y in 0..px {
+            for x in 0..px {
+                let s = src.get((y * px + x) as usize).copied().unwrap_or(0);
+                if (s >> 24) == 0 { continue; }
+                let (dx, dy) = (ox + x, oy + y);
+                if dx >= 0 && dx < w && dy >= 0 && dy < h {
+                    let slot = &mut inner[(dy * w + dx) as usize];
+                    *slot = src_over(*slot, premul_scale(s, 115));
+                }
+            }
+        }
+    }
+    for y in 0..px {
+        for x in 0..px {
+            let s = src.get((y * px + x) as usize).copied().unwrap_or(0);
+            if (s >> 24) == 0 { continue; }
+            let slot = &mut inner[((pad + y) * w + (pad + x)) as usize];
+            *slot = src_over(*slot, s);
+        }
+    }
+    let mut out = vec![0u32; (w * h) as usize];
+    for y in 0..h {
+        for x in 0..w {
+            let mut max_a = 0u32;
+            for dy in -2..=2i32 {
+                let ny = y + dy;
+                if ny < 0 || ny >= h { continue; }
+                for dx in -2..=2i32 {
+                    let d2 = dx * dx + dy * dy;
+                    if d2 > 4 { continue; }
+                    let nx = x + dx;
+                    if nx < 0 || nx >= w { continue; }
+                    let na = inner[(ny * w + nx) as usize] >> 24;
+                    if na == 0 { continue; }
+                    let weight = if d2 <= 2 { 100u32 } else { 55u32 };
+                    let wa = (na * weight) / 100;
+                    if wa > max_a { max_a = wa; }
+                }
+            }
+            let halo_a = (max_a * 200 / 255).min(255);
+            let bg = (halo_a << 24) | (halo_a << 16) | (halo_a << 8) | halo_a;
+            let fg = premul_scale(inner[(y * w + x) as usize], 224);
+            out[(y * w + x) as usize] = src_over(bg, fg);
+        }
+    }
+    (w, h, out)
+}
+
+/// Builds a 32-bit bottom-up premultiplied ARGB DIB for `IDragSourceHelper::InitializeFromBitmap`,
+/// preferring the cached desktop thumbnail of `path` and falling back to system icon `sys_idx`.
+pub unsafe fn drag_preview_bitmap(path: &std::path::Path, sys_idx: i32, px: i32, multi: bool) -> Option<(HBITMAP, i32, i32)> {
+    let px = px.max(1);
+    let src = crate::desk_thumbs::copy_pixels(path, px)
+        .or_else(|| copy_cached_pixels(sys_idx, px))?;
+    let pad = (px / 12).clamp(3, 6);
+    let (w, h, top_down) = compose_drag_bitmap(&src, px, pad, multi);
+    let mut bi: BITMAPINFO = std::mem::zeroed();
+    // Bottom-up DIB (positive biHeight) matches SHDRAGIMAGE orientation without flipping vertically.
+    bi.bmiHeader = BITMAPINFOHEADER {
+        biSize: size_of::<BITMAPINFOHEADER>() as u32,
+        biWidth: w,
+        biHeight: h,
+        biPlanes: 1,
+        biBitCount: 32,
+        biCompression: BI_RGB,
+        ..std::mem::zeroed()
+    };
+    let mut bits: *mut core::ffi::c_void = ptr::null_mut();
+    let dib = CreateDIBSection(ptr::null_mut(), &bi, DIB_RGB_COLORS, &mut bits, ptr::null_mut(), 0);
+    if dib.is_null() { return None; }
+    if bits.is_null() { DeleteObject(dib); return None; }
+    let dst = std::slice::from_raw_parts_mut(bits as *mut u32, (w * h) as usize);
+    for y in 0..h {
+        let src_row = (y * w) as usize;
+        let dst_row = ((h - 1 - y) * w) as usize;
+        dst[dst_row..dst_row + w as usize].copy_from_slice(&top_down[src_row..src_row + w as usize]);
+    }
+    Some((dib, w, h))
+}
+
 /// Returns a crisp `px x px` HICON from the high-DPI shell image list (null if GDI+ is inactive).
 pub unsafe fn build_hd_hicon(idx: i32, px: i32) -> HICON {
     if PX.get() != px { clear_cache(px); }
@@ -233,5 +347,35 @@ mod tests {
     #[test]
     fn colorref_converts_to_argb() {
         assert_eq!(argb(0x80, 0x0033_2211), 0x8011_2233);
+    }
+
+    #[test]
+    fn compose_drag_bitmap_keeps_transparency_and_draws_white_outline() {
+        let px = 8;
+        let pad = 4;
+        let mut src = vec![0u32; (px * px) as usize];
+        // Solid red 4x4 block in the center of an 8x8 transparent canvas
+        for y in 2..6 {
+            for x in 2..6 {
+                src[(y * px + x) as usize] = 0xFFFF_0000;
+            }
+        }
+        let (w, h, out) = compose_drag_bitmap(&src, px, pad, false);
+        assert_eq!((w, h), (16, 16));
+        // Outer corners stay completely transparent
+        assert_eq!(out[0], 0);
+        assert_eq!(out[(w - 1) as usize], 0);
+        assert_eq!(out[((h - 1) * w) as usize], 0);
+        assert_eq!(out[(h * w - 1) as usize], 0);
+        // Center pixel stays red at ~88% opacity (224)
+        let center = out[(8 * w + 8) as usize];
+        let [ca, cr, cg, cb] = center.to_be_bytes();
+        assert_eq!((ca, cr), (224, 224));
+        assert_eq!((cg, cb), (0, 0));
+        // Immediate ring outside the 4x4 block gets a translucent white outline (R == G == B == A > 0)
+        let ring = out[(8 * w + 5) as usize];
+        let [ra, rr, rg, rb] = ring.to_be_bytes();
+        assert!(ra > 0 && ra < 255, "expected translucent outline alpha, got {ra}");
+        assert_eq!((ra, rr, rg, rb), (ra, ra, ra, ra));
     }
 }

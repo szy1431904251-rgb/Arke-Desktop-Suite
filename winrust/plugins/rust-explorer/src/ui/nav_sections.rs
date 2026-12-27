@@ -65,6 +65,12 @@ pub fn nav_init(h: HWND) {
         if let Some(p) = onedrive().filter(|_| !onedrive_hidden()) {
             v.push(NavItem { title: "OneDrive".into(), path: p, glyph: ONEDRIVE_GLYPH, cap: None, sec: None });
         }
+        for cloud in nav_pins::cloud_roots() {
+            if !v.iter().any(|it| pins::same_path(&it.path, &cloud.path)) {
+                let glyph = if cloud.is_photos { nav_pins::PHOTOS_GLYPH } else { nav_pins::CLOUD_GLYPH };
+                v.push(NavItem { title: cloud.title, path: cloud.path, glyph, cap: None, sec: None });
+            }
+        }
         if recent_allowed() { v.push(NavItem { title: recent_label().into(), path: RECENT.into(), glyph: "\u{E823}", cap: None, sec: None }); }
         let favorites = labels::folders();
         if !favorites.is_empty() {

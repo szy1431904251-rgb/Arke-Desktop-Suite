@@ -206,6 +206,10 @@ pub(super) unsafe fn activate(h: HWND, p: PathBuf, is_dir: bool) {
     };
     let zip = (!is_dir && p.extension().is_some_and(|e| e.eq_ignore_ascii_case("zip")) && p.is_file()).then(|| zip_open(desk(), zip_default_app()));
     if is_bin(&p) { let _ = std::process::Command::new(env::current_exe().unwrap_or_default()).arg("--bin").spawn(); }
+    else if is_pc_icon(&p) {
+        if desk() { let _ = std::process::Command::new(env::current_exe().unwrap_or_default()).arg(PC_CLSID).spawn(); }
+        else { go(h, THIS_PC.into()); }
+    }
     else if is_dir && desk() { folder::open_desk_folder(h, p) }
     else if zip == Some(ZipOpen::NewWindow) { let _ = std::process::Command::new(env::current_exe().unwrap_or_default()).arg(p).spawn(); }
     else if is_dir { go(h, p) }

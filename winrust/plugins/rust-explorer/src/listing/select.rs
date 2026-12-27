@@ -53,7 +53,7 @@ pub(crate) fn selected() -> (HWND, PathBuf, Vec<PathBuf>) {
         loop {
             i = put(st.list, LVM_GETNEXTITEM, i as usize, LVNI_SELECTED as isize);
             let Some(r) = usize::try_from(i).ok().and_then(|i| st.rows.get(i)) else { break };
-            if !r.hdr && r.name != BIN { sel.push(crate::exact::row_path(&st.dir, &r.name)); } // the bin is no file: not deleted, copied or dragged
+            if !r.hdr && r.name != BIN && r.name != PC_CLSID { sel.push(crate::exact::row_path(&st.dir, &r.name)); } // virtual desktop icons are no files: not deleted, copied or OLE-dragged
         }
         (st.list, st.dir.clone(), sel)
     })

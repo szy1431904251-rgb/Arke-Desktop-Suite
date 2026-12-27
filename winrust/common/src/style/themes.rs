@@ -129,7 +129,7 @@ pub fn themes_from_text(text: &str) -> Vec<Theme> {
 pub fn reset_all() {
     reset_side();
     set_bar_size(1);
-    set_icon_size(60);
+    set_icon_size(100);
     set_autohide_mode(AutoHide::Off);
     set_floating(false);
     set_align_left(!crate::win11()); // as a fresh install on this Windows: left on 10, centered on 11
@@ -137,6 +137,8 @@ pub fn reset_all() {
     set_start_left(false);
     set_alttab_per_monitor(false);
     let _ = try_set_corners(Corners::Style);
-    Theme { name: String::new(), style: Style::Normal, colors: [u32::MAX; 7], opacity: 100 }.apply();
+    set_bar_opacity(100);
+    let _ = save_colors([u32::MAX; 7]);
+    let _ = windows_looks::set_windows_looks(&windows_looks::WindowsLooks::default_pair());
 }
 

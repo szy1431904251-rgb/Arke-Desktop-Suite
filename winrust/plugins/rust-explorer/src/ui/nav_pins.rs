@@ -85,6 +85,102 @@ pub const HOME_ROW: usize = 1;
 pub(crate) const FIRST_PIN: usize = HOME_ROW + 1; // after the Quick access heading and Home
 /// The fixed OneDrive row's glyph; pinned rows never use it, so it tells that row apart from a pin of the same folder.
 pub(crate) const ONEDRIVE_GLYPH: &str = "\u{E753}";
+pub(crate) const CLOUD_GLYPH: &str = "\u{E753}";
+pub(crate) const PHOTOS_GLYPH: &str = "\u{E91B}";
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct CloudRoot {
+    pub(crate) title: String,
+    pub(crate) path: PathBuf,
+    pub(crate) clsid: Option<String>,
+    pub(crate) is_photos: bool,
+}
+
+fn expand_env(s: &str) -> String {
+    use windows_sys::Win32::System::Environment::ExpandEnvironmentStringsW;
+    let src = w(s);
+    let n = unsafe { ExpandEnvironmentStringsW(src.as_ptr(), ptr::null_mut(), 0) };
+    if n == 0 { return s.to_string(); }
+    let mut buf = vec![0u16; n as usize];
+    let used = unsafe { ExpandEnvironmentStringsW(src.as_ptr(), buf.as_mut_ptr(), n) };
+    if used == 0 || used > n { return s.to_string(); }
+    String::from_utf16_lossy(&buf[..(used as usize).saturating_sub(1)])
+}
+
+pub(crate) fn is_photos_root(title: &str, path: &Path) -> bool {
+    let t = title.to_lowercase();
+    let p = path.to_string_lossy().to_lowercase();
+    ["photo", "照片", "相片"].iter().any(|kw| t.contains(kw) || p.contains(kw))
+}
+
+fn norm_cloud_key(p: &Path) -> String {
+    p.to_string_lossy().trim_end_matches(['\\', '/']).to_lowercase()
+}
+
+pub(crate) fn dedup_cloud_roots(candidates: Vec<CloudRoot>, onedrive: Option<&Path>) -> Vec<CloudRoot> {
+    let od_key = onedrive.map(norm_cloud_key);
+    let mut seen = std::collections::HashSet::new();
+    let mut out = Vec::new();
+    for item in candidates {
+        let key = norm_cloud_key(&item.path);
+        if key.is_empty() || od_key.as_deref() == Some(key.as_str()) { continue; }
+        if seen.insert(key) {
+            out.push(item);
+        }
+    }
+    out
+}
+
+/// Discovers Explorer-registered cloud sync roots (e.g. iCloud Drive, iCloud Photos) plus well-known iCloud folders.
+pub(crate) fn cloud_roots() -> Vec<CloudRoot> {
+    const NS_KEY: &str = r"HKCU\Software\Microsoft\Windows\CurrentVersion\Explorer\Desktop\NameSpace";
+    const ONEDRIVE_CLSID: &str = "{018D5C66-4533-4307-9B53-224DE2ED1FE6}";
+    let mut found = Vec::new();
+    for clsid in winrust_common::reg::subkeys(NS_KEY) {
+        if clsid.eq_ignore_ascii_case(ONEDRIVE_CLSID) { continue; }
+        let clsid_key = format!(r"HKCU\Software\Classes\CLSID\{clsid}");
+        if winrust_common::reg::get_dword(&clsid_key, "System.IsPinnedToNameSpaceTree") == Some(0) {
+            continue;
+        }
+        let bag_hkcu = format!(r"{clsid_key}\Instance\InitPropertyBag");
+        let bag_hklm = format!(r"HKLM\Software\Classes\CLSID\{clsid}\Instance\InitPropertyBag");
+        let raw_target = winrust_common::reg::get_text(&bag_hkcu, "TargetFolderPath")
+            .or_else(|| winrust_common::reg::get_text(&bag_hklm, "TargetFolderPath"));
+        let Some(raw_target) = raw_target.filter(|s| !s.trim().is_empty()) else { continue };
+        let path = PathBuf::from(expand_env(raw_target.trim()));
+        if !path.is_dir() { continue; }
+        let title = winrust_common::reg::get_text(&clsid_key, "")
+            .filter(|s| !s.trim().is_empty())
+            .or_else(|| winrust_common::reg::get_text(&format!(r"{NS_KEY}\{clsid}"), "").filter(|s| !s.trim().is_empty()))
+            .or_else(|| path.file_name().map(|n| n.to_string_lossy().to_string()))
+            .unwrap_or_else(|| clsid.clone());
+        let is_photos = is_photos_root(&title, &path);
+        found.push(CloudRoot { title, path, clsid: Some(clsid), is_photos });
+    }
+    if let Some(home) = env::var_os("USERPROFILE").map(PathBuf::from) {
+        let drive = home.join("iCloudDrive");
+        if drive.is_dir() {
+            found.push(CloudRoot {
+                title: t!("iCloud Drive", "iCloud Drive", zh: "iCloud 云盘", tw: "iCloud 雲碟").into(),
+                path: drive,
+                clsid: None,
+                is_photos: false,
+            });
+        }
+        let photos_inner = home.join(r"Pictures\iCloud Photos\Photos");
+        let photos_outer = home.join(r"Pictures\iCloud Photos");
+        let photos = if photos_inner.is_dir() { Some(photos_inner) } else if photos_outer.is_dir() { Some(photos_outer) } else { None };
+        if let Some(path) = photos {
+            found.push(CloudRoot {
+                title: t!("iCloud Photos", "iCloud Photos", zh: "iCloud 照片", tw: "iCloud 照片").into(),
+                path,
+                clsid: None,
+                is_photos: true,
+            });
+        }
+    }
+    dedup_cloud_roots(found, onedrive().as_deref())
+}
 
 pub(crate) fn is_pin(i: usize) -> bool {
     (FIRST_PIN..FIRST_PIN + PIN_COUNT.get()).contains(&i)
@@ -180,10 +276,14 @@ pub fn nav_refresh_pins() {
         return;
     }
     if section_folded(Section::Quick) { return; } // the Quick access rows are hidden: nothing in them shows, hides or moves
-    // another window hid or showed the OneDrive row: rebuild the pane (only the fixed row counts, not a pin of that folder);
+    // another window hid or showed the OneDrive row: rebuild the pane (match by OneDrive path, not glyph, so other cloud rows don't collide);
     // so does Windows' switch for recent items
-    let (shown, files) = NAV.with_borrow(|nav| (nav.iter().any(|x| x.glyph == ONEDRIVE_GLYPH), nav.iter().any(|x| x.path.as_os_str() == RECENT)));
-    if shown != (onedrive().is_some() && !onedrive_hidden()) || files != recent_allowed() { nav_refresh(); return; }
+    let od = onedrive();
+    let (shown, files) = NAV.with_borrow(|nav| (
+        od.as_ref().is_some_and(|p| nav.iter().any(|x| x.glyph == ONEDRIVE_GLYPH && pins::same_path(&x.path, p))),
+        nav.iter().any(|x| x.path.as_os_str() == RECENT),
+    ));
+    if shown != (od.is_some() && !onedrive_hidden()) || files != recent_allowed() { nav_refresh(); return; }
     let rows = pin_rows();
     let changed = NAV.with_borrow_mut(|nav| {
         let range = FIRST_PIN..FIRST_PIN + PIN_COUNT.get();
@@ -228,4 +328,35 @@ pub fn nav_pin_hot(on: bool) {
 /// Lights the item a drag is over (-1: none).
 pub fn nav_hot(i: i32) {
     if NAVHOT.replace(i) != i { nav_dirty(); }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn cloud_roots_deduplicate_case_insensitively_and_skip_onedrive() {
+        let od = Path::new(r"C:\Users\me\OneDrive");
+        let raw = vec![
+            CloudRoot { title: "OneDrive".into(), path: PathBuf::from(r"c:\users\me\onedrive\"), clsid: Some("{1}".into()), is_photos: false },
+            CloudRoot { title: "iCloud Drive".into(), path: PathBuf::from(r"C:\Users\me\iCloudDrive\"), clsid: Some("{2}".into()), is_photos: false },
+            CloudRoot { title: "iCloud 云盘".into(), path: PathBuf::from(r"c:\users\me\iclouddrive"), clsid: None, is_photos: false },
+            CloudRoot { title: "iCloud 照片".into(), path: PathBuf::from(r"C:\Users\me\Pictures\iCloud Photos"), clsid: None, is_photos: true },
+        ];
+        let out = dedup_cloud_roots(raw, Some(od));
+        assert_eq!(out.len(), 2);
+        assert_eq!(out[0].title, "iCloud Drive");
+        assert_eq!(out[0].clsid.as_deref(), Some("{2}"));
+        assert_eq!(out[1].title, "iCloud 照片");
+        assert!(out[1].is_photos);
+    }
+
+    #[test]
+    fn photos_root_detection_matches_english_and_chinese_names() {
+        assert!(is_photos_root("iCloud Photos", Path::new(r"C:\x")));
+        assert!(is_photos_root("iCloud 照片", Path::new(r"C:\x")));
+        assert!(is_photos_root("iCloud 相片", Path::new(r"C:\x")));
+        assert!(is_photos_root("Cloud", Path::new(r"C:\Users\me\Pictures\iCloud Photos")));
+        assert!(!is_photos_root("iCloud Drive", Path::new(r"C:\Users\me\iCloudDrive")));
+    }
 }

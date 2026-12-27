@@ -28,7 +28,7 @@ struct Job { era: u32, px: i32, path: PathBuf, main: isize }
 
 /// Files and folders share the background Shell cache. Keep shortcut overlays.
 pub(crate) fn thumb_path(dir: &Path, raw_name: &str, is_dir: bool, hdr: bool) -> Option<PathBuf> {
-    if crate::icons_only::on() || hdr || raw_name == crate::BIN { return None; }
+    if crate::icons_only::on() || hdr || raw_name == crate::BIN || raw_name == crate::PC_CLSID { return None; }
     let ext = Path::new(raw_name).extension().and_then(|e| e.to_str()).map(|e| e.to_ascii_lowercase()).unwrap_or_default();
     if !is_dir && matches!(ext.as_str(), "lnk" | "url") { return None; }
     Some(dir.join(raw_name)) // a public-desktop row is already an absolute path: join replaces the desktop dir
@@ -40,6 +40,15 @@ pub(crate) fn get(path: &Path, px: i32) -> *mut GpBitmap {
     CACHE.with_borrow(|m| match m.get(path) {
         Some(Entry::Ready(t)) if t.px == px => t.gp,
         _ => ptr::null_mut(),
+    })
+}
+
+/// Returns a copy of the cached premultiplied ARGB pixels for `path` at `px`, if already loaded.
+pub(crate) fn copy_pixels(path: &Path, px: i32) -> Option<Vec<u32>> {
+    if crate::icons_only::on() { return None; }
+    CACHE.with_borrow(|m| match m.get(path) {
+        Some(Entry::Ready(t)) if t.px == px => Some(t._buf.to_vec()),
+        _ => None,
     })
 }
 

@@ -57,9 +57,32 @@ fn wake_bin_worker() {
 }
 
 pub(super) fn is_bin(p: &std::path::Path) -> bool { p.file_name().is_some_and(|n| n == BIN) }
+pub(super) fn is_pc_icon(p: &std::path::Path) -> bool { p.file_name().is_some_and(|n| n == PC_CLSID) || p.as_os_str() == PC_CLSID }
+
+const HIDE_DESKTOP_NEW: &str = r"HKCU\Software\Microsoft\Windows\CurrentVersion\Explorer\HideDesktopIcons\NewStartPanel";
+const HIDE_DESKTOP_CLASSIC: &str = r"HKCU\Software\Microsoft\Windows\CurrentVersion\Explorer\HideDesktopIcons\ClassicStartMenu";
+const PC_GUID: &str = "{20D04FE0-3AEA-1069-A2D8-08002B30309D}";
+
+/// Parses Windows' HideDesktopIcons registry values for This PC (shown by default unless set to 1).
+pub(super) fn parse_pc_hidden(new_start: Option<u32>, classic: Option<u32>) -> bool {
+    new_start.or(classic) == Some(1)
+}
+
+fn pc_hidden_from_reg() -> bool {
+    parse_pc_hidden(
+        winrust_common::reg::get_dword(HIDE_DESKTOP_NEW, PC_GUID),
+        winrust_common::reg::get_dword(HIDE_DESKTOP_CLASSIC, PC_GUID),
+    )
+}
 
 /// The desktop's 2 s timer: the bin icon turns empty / full when its contents change, whoever emptied or filled it.
 pub(super) fn follow_bin(list: HWND) {
+    let pc_now = if pc_hidden_from_reg() { 2 } else { 1 };
+    let pc_prev = PC_HIDDEN_CACHE.swap(pc_now, Relaxed);
+    if pc_prev != 0 && pc_prev != pc_now {
+        let root = unsafe { GetAncestor(list, GA_ROOT) };
+        if !root.is_null() { unsafe { PostMessageW(root, WM_DESKCHANGED, 0, 0); } }
+    }
     if bin_hidden() { return; }
     wake_bin_worker();
     let now = BIN_FULL.load(Relaxed);
@@ -100,6 +123,7 @@ pub(super) fn desktop_scale_file() -> PathBuf { icons_marker().with_file_name("d
 pub(super) fn bin_hidden_marker() -> PathBuf { icons_marker().with_file_name("desktop-bin-hidden.txt") }
 
 static BIN_HIDDEN_CACHE: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(0);
+static PC_HIDDEN_CACHE: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(0);
 static DESKTOP_SCALE_CACHE: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
 static DESKTOP_LABEL_CACHE: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
 
@@ -114,6 +138,20 @@ pub(super) fn toggle_bin_hidden() {
     let m = bin_hidden_marker();
     flip_marker(&m);
     BIN_HIDDEN_CACHE.store(if m.exists() { 2 } else { 1 }, Relaxed);
+}
+
+pub(super) fn pc_hidden() -> bool {
+    match PC_HIDDEN_CACHE.load(Relaxed) {
+        1 => false,
+        2 => true,
+        _ => { let v = pc_hidden_from_reg(); PC_HIDDEN_CACHE.store(if v { 2 } else { 1 }, Relaxed); v }
+    }
+}
+
+pub(super) fn toggle_pc_hidden() {
+    let hide = !pc_hidden();
+    let _ = winrust_common::reg::set_dword(HIDE_DESKTOP_NEW, PC_GUID, u32::from(hide));
+    PC_HIDDEN_CACHE.store(if hide { 2 } else { 1 }, Relaxed);
 }
 
 /// The desktop sizes, smallest first: the "Desktop size" menu and Ctrl+wheel step through them.
@@ -438,5 +476,15 @@ mod tests {
         assert!(claim_named_desktop_mutex(&name).is_none(), "second desktop claim must be rejected while first lives");
         drop(first);
         assert!(claim_named_desktop_mutex(&name).is_some(), "desktop claim should succeed again after release");
+    }
+
+    #[test]
+    fn pc_hidden_follows_windows_registry_values() {
+        assert!(!parse_pc_hidden(None, None));
+        assert!(!parse_pc_hidden(Some(0), Some(1)));
+        assert!(parse_pc_hidden(Some(1), Some(0)));
+        assert!(parse_pc_hidden(Some(1), None));
+        assert!(parse_pc_hidden(None, Some(1)));
+        assert!(!parse_pc_hidden(None, Some(0)));
     }
 }

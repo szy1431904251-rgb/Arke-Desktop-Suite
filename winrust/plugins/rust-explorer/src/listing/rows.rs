@@ -134,7 +134,13 @@ fn read_sorted(dir: &PathBuf, (col, asc): (usize, bool), complete: bool) -> Resu
     if desk() { dirs.extend(sh::desktop_dirs().into_iter().skip(1)); }
     // the desktop shows the Recycle Bin like Explorer's (#219): a row named by its shell address, opened by Explorer;
     // View -> Show Recycle Bin switches it off (#1073), while the bar's own Recycle Bin button stays independent
-    let mut rows = if desk() && !bin_hidden() { vec![Row { display_date: None, name: BIN.into(), dir: false, size: 0, time: 0, icon: -1, thumb: -2, hdr: false, grp: -1 }] } else { vec![] };
+    let mut rows = Vec::new();
+    if desk() && !pc_hidden() {
+        rows.push(Row { display_date: None, name: PC_CLSID.into(), dir: false, size: 0, time: 0, icon: -1, thumb: -2, hdr: false, grp: -1 });
+    }
+    if desk() && !bin_hidden() {
+        rows.push(Row { display_date: None, name: BIN.into(), dir: false, size: 0, time: 0, icon: -1, thumb: -2, hdr: false, grp: -1 });
+    }
     for (n, d) in dirs.iter().enumerate() {
         let rd = match exact::read_dir(d) {
             Ok(rd) => rd,
