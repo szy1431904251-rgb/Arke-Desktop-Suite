@@ -21,6 +21,7 @@ mod range_sel;
 mod list_proc;
 mod layout;
 mod paint;
+mod navigation_motion;
 mod status;
 mod tips;
 mod chrome;
@@ -168,7 +169,7 @@ pub(crate) struct TabDrag { pub(crate) from: usize, pub(crate) x0: i32, pub(crat
 
 thread_local! {
     pub(crate) static SCALE: Cell<f32> = const { Cell::new(1.0) };
-    pub(crate) static HV: RefCell<HashMap<i32, (f32, u64)>> = RefCell::new(HashMap::new()); // eased hover per element: (0..1, last update)
+    static HV: RefCell<HashMap<i32, navigation_motion::Track>> = RefCell::new(HashMap::new()); // independent time-based transitions
     pub(crate) static BUSY: Cell<bool> = const { Cell::new(false) }; // something is still easing: paint another frame
     pub(crate) static HOT: Cell<i32> = const { Cell::new(NONE) };
     pub(crate) static PRESS: Cell<(i32, u64)> = const { Cell::new((i32::MIN, 0)) };
@@ -202,8 +203,6 @@ pub(crate) fn scale() -> f32 { SCALE.get() }
 
 pub(crate) fn now() -> u64 { unsafe { GetTickCount64() } }
 
-pub(crate) fn ease(t: f32) -> f32 { t * t * (3.0 - 2.0 * t) }
-
 pub(crate) fn mix(a: u32, b: u32, t: f32) -> u32 {
     let ch = |s: u32| {
         let (x, y) = (((a >> s) & 255) as f32, ((b >> s) & 255) as f32);
@@ -216,19 +215,14 @@ pub(crate) fn mix(a: u32, b: u32, t: f32) -> u32 {
 /// off it is simply the target value (no frames scheduled).
 pub(crate) fn hv(key: i32, on: bool) -> f32 {
     let target = if on { 1.0 } else { 0.0 };
-    if !winrust_common::motion::enabled() {
-        return target;
-    }
     let t = now();
-    let v = HV.with_borrow_mut(|m| {
-        let e = m.entry(key).or_insert((0.0, t));
-        let dt = t.saturating_sub(e.1).min(50) as f32;
-        e.1 = t;
-        e.0 = if e.0 < target { (e.0 + dt / 120.0).min(target) } else { (e.0 - dt / 200.0).max(target) };
-        e.0
+    let animate = winrust_common::motion::enabled();
+    let (v, moving) = HV.with_borrow_mut(|m| {
+        m.entry(key).or_insert_with(|| navigation_motion::Track::snap(target, t))
+            .target(target, t, animate)
     });
-    if v != target { BUSY.set(true); }
-    ease(v)
+    if moving { BUSY.set(true); }
+    v
 }
 
 /// 1.0 right after a click, easing to 0 over 320 ms. No flash when Windows' animation effects are off.

@@ -44,6 +44,9 @@ thread_local! {
     pub(super) static CONFIRM: Cell<i32> = const { Cell::new(-1) }; // 0..5 (the power index) while Start asks "really?", else -1
     pub(super) static POWER_MENU: Cell<bool> = const { Cell::new(false) }; // Win7 Start: the shut-down button's arrow opened the power menu
     pub(super) static FIN: Cell<(i32, i32)> = const { Cell::new((0, 0)) }; // where the open flyout rests
+    pub(super) static PRESENCE_DIR: Cell<(i32, i32)> = const { Cell::new((0, 1)) };
+    pub(super) static OPEN_PROGRESS: Cell<f32> = const { Cell::new(1.0) }; // last presented opacity, not a future sample
+    pub(super) static GHOST_PROGRESS: Cell<(f32, (i32, i32))> = const { Cell::new((1.0, (0, 1))) };
     pub(super) static FIN_TOP: Cell<bool> = const { Cell::new(false) }; // fixed top rather than fixed bottom on resize
     pub(super) static ICON_WAIT: Cell<bool> = const { Cell::new(false) }; // ICON_TIMER runs on the open panel
     pub(super) static T0: Cell<u64> = const { Cell::new(0) }; // when it started opening

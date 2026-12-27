@@ -199,7 +199,7 @@ unsafe fn handle(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
                 0
             }
             frame::WM_ANIM_TICK => {
-                if frame::ack_tick() { InvalidateRect(hwnd, null(), 0); }
+                if frame::ack_tick() { draw::invalidate_animation(hwnd); }
                 0
             }
             WM_TIMER if wp == MSG_TIMER => {

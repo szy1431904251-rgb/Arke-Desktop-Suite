@@ -13,7 +13,7 @@ pub fn init(hi: HINSTANCE) {
 
 /// Starts the fade-out of the open flyout (it stays as a ghost window until the fade ends).
 pub fn close() {
-    close_with(crate::mac(), winrust_common::motion::enabled());
+    close_with(FLY.get().map_or(crate::mac(), fly_glass), winrust_common::motion::enabled());
 }
 
 fn detach_active() -> HWND {
@@ -54,7 +54,10 @@ pub(super) fn close_with(glass: bool, motion_enabled: bool) {
         }
         repaint_bar(); // the search pill drops the typed text
         kill_ghost();
-        if fade {
+        if fade && OPEN_PROGRESS.get() > 0.0 {
+            // The departing picture must never intercept a click intended for the desktop or next panel.
+            SetWindowLongPtrW(h, GWL_EXSTYLE, GetWindowLongPtrW(h, GWL_EXSTYLE) | (WS_EX_TRANSPARENT | WS_EX_NOACTIVATE) as isize);
+            GHOST_PROGRESS.set((OPEN_PROGRESS.get(), PRESENCE_DIR.get()));
             GHOST.set((h, now_ms(), FIN.get()));
             KillTimer(h, 1);
             KillTimer(h, 2);
@@ -102,61 +105,46 @@ pub(super) unsafe fn kill_ghost() {
     }
 }
 
-pub(super) fn opening_opacity(now: u64) -> f32 {
-    if !winrust_common::motion::enabled() {
-        return 1.0; // there at once with Windows' animation effects off
-    }
-    let t = (now.saturating_sub(T0.get()) as f32 / 220.0).min(1.0);
-    1.0 - (1.0 - t).powi(3)
+/// Location of the actual presented frame during entry, also used by monitor moves and panel resizes.
+pub(super) fn opening_position(rest: (i32, i32), glass: bool) -> (i32, i32) {
+    presence::position(rest, PRESENCE_DIR.get(), if glass { 0 } else { sc(14) }, OPEN_PROGRESS.get())
 }
 
-/// One frame of a flyout fade: opening rises up from the bar while fading in, closing fades out while sinking back down.
+/// One display-paced frame. Glass uses its existing cached per-pixel bitmap; ordinary
+/// panels use window opacity and a short edge-directed slide, with no extra redraw.
 pub(super) unsafe fn anim_step(hw: HWND) {
     let now = now_ms();
     let (g, gt0, gpos) = GHOST.get();
-    let glass = (hw == FH.get() && FLY.get().is_some_and(fly_glass)) || (GetWindowLongPtrW(hw, GWL_EXSTYLE) & WS_EX_LAYERED as isize) == 0;
-    if glass {
-        if hw == g {
-            kill_ghost();
-        } else {
-            if hw == FH.get() {
-                let (x, y) = FIN.get();
-                SetWindowPos(hw, null_mut(), x, y, 0, 0, SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE);
-            }
-            KillTimer(hw, 3);
-        }
-        return;
-    }
-    if !winrust_common::motion::enabled() {
-        // Windows' animation effects off: no fade or rise, a flyout is at its place opaque at once
-        if hw == g {
-            kill_ghost();
-        } else if hw == FH.get() {
-            let (x, y) = FIN.get();
-            SetLayeredWindowAttributes(hw, 0, 255, LWA_ALPHA);
-            SetWindowPos(hw, null_mut(), x, y, 0, 0, SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE);
-            KillTimer(hw, 3);
-        } else {
-            KillTimer(hw, 3);
-        }
-        return;
-    }
+    let enabled = winrust_common::motion::enabled();
     if hw == g {
-        let t = (now.saturating_sub(gt0) as f32 / 150.0).min(1.0);
-        let q = t * t;
-        SetLayeredWindowAttributes(hw, 0, ((1.0 - q) * 255.0) as u8, LWA_ALPHA);
-        SetWindowPos(hw, null_mut(), gpos.0, gpos.1 + (q * sc(10) as f32) as i32, 0, 0, SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE);
-        if t >= 1.0 {
+        if !enabled {
+            kill_ghost();
+            return;
+        }
+        let (from, dir) = GHOST_PROGRESS.get();
+        let p = presence::leave(now.saturating_sub(gt0), from);
+        if p <= 0.0 {
             kill_ghost();
         } else {
+            SetLayeredWindowAttributes(hw, 0, (p * 255.0).round() as u8, LWA_ALPHA);
+            let (x, y) = presence::position(gpos, dir, sc(14), p);
+            SetWindowPos(hw, null_mut(), x, y, 0, 0, SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE);
             winrust_common::frames::next(hw, 3);
         }
     } else if hw == FH.get() {
-        let p = opening_opacity(now);
-        SetLayeredWindowAttributes(hw, 0, (p * 255.0) as u8, LWA_ALPHA);
-        let (x, y) = FIN.get();
-        SetWindowPos(hw, null_mut(), x, y + ((1.0 - p) * sc(14) as f32) as i32, 0, 0, SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE);
-        if now.saturating_sub(T0.get()) >= 220 {
+        let glass = FLY.get().is_some_and(fly_glass);
+        let p = presence::enter(now.saturating_sub(T0.get()), enabled).max(OPEN_PROGRESS.get());
+        OPEN_PROGRESS.set(p);
+        if glass {
+            if !draw::present_entry_frame(hw, (p * 255.0).round() as u8) {
+                InvalidateRect(hw, null(), 0);
+            }
+        } else {
+            SetLayeredWindowAttributes(hw, 0, (p * 255.0).round() as u8, LWA_ALPHA);
+            let (x, y) = opening_position(FIN.get(), false);
+            SetWindowPos(hw, null_mut(), x, y, 0, 0, SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE);
+        }
+        if p >= 1.0 {
             if is_open(Kind::Cal) { hover_calendar(hw); }
             KillTimer(hw, 3);
         } else {
@@ -207,8 +195,8 @@ pub(crate) fn move_over_pill(x: i32) {
             let x = x.min(mon[2] - sc(size(Kind::Start).0) - sc(8)).max(mon[0] + sc(8));
             let y = FIN.get().1;
             FIN.set((x, y));
-            let rise = if fly_glass(Kind::Start) || !winrust_common::motion::enabled() { 0 } else { sc(14) };
-            SetWindowPos(FH.get(), null_mut(), x, y + rise, 0, 0, SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE);
+            let (px, py) = opening_position((x, y), fly_glass(Kind::Start));
+            SetWindowPos(FH.get(), null_mut(), px, py, 0, 0, SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE);
         });
     }
 }
@@ -265,8 +253,9 @@ pub(crate) fn toggle_month(cx: i32, top: i32) {
             let x = (cx - w / 2).min(mon[2] - w - sc(8)).max(mon[0] + sc(8));
             FIN.set((x, top));
             FIN_TOP.set(true);
-            let rise = if crate::mac() || !winrust_common::motion::enabled() { 0 } else { sc(14) };
-            SetWindowPos(FH.get(), null_mut(), x, top + rise, 0, 0, SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE);
+            PRESENCE_DIR.set(presence::direction(crate::workarea::Edge::Top));
+            let (px, py) = opening_position((x, top), fly_glass(Kind::Cal));
+            SetWindowPos(FH.get(), null_mut(), px, py, 0, 0, SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE);
             hover_calendar(FH.get());
         });
     }

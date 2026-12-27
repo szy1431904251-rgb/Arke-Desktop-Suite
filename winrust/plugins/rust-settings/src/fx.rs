@@ -2,14 +2,14 @@
 //! while something still moves.
 
 use super::*;
-use std::{collections::HashMap, time::Instant};
+use std::{collections::HashMap, hash::Hash, time::Instant};
 
 #[derive(Default)]
 pub(super) struct Fx {
     frame: Option<Instant>,
     /// When the view on screen appeared (None until its first paint, so a slow start does not eat the animation).
     shown: Option<Instant>,
-    row: (Option<usize>, f32),
+    row: Highlight<usize>,
     back: f32,
     pub back_hover: bool,
     switches: HashMap<usize, f32>,
@@ -25,6 +25,57 @@ pub(super) struct Fx {
 }
 
 thread_local! { pub(super) static FX: RefCell<Fx> = RefCell::new(Fx::default()) }
+
+/// Retarget highlights from their currently painted weight, including the outgoing highlight.
+struct Highlight<K> {
+    weights: HashMap<K, f32>,
+}
+impl<K> Default for Highlight<K> {
+    fn default() -> Self { Self { weights: HashMap::new() } }
+}
+impl<K: Copy + Eq + Hash> Highlight<K> {
+    fn update(&mut self, target: Option<K>, dt: f32, still: bool) -> bool {
+        if let Some(k) = target { self.weights.entry(k).or_insert(0.0); }
+        let mut moving = false;
+        self.weights.retain(|k, value| {
+            let end = (Some(*k) == target) as u8 as f32;
+            *value = if still { end } else { approach(*value, end, dt, 25.0) };
+            moving |= *value != end;
+            *value > 0.0 || end > 0.0
+        });
+        moving
+    }
+}
+
+#[derive(Default)]
+pub(super) struct NavFx {
+    hover: Highlight<sidebar::Nav>,
+    selected: Highlight<sidebar::Nav>,
+    query: Option<String>,
+    frame: Option<Instant>,
+    pub moving: bool,
+}
+
+impl NavFx {
+    pub(super) fn update(&mut self, query: &str, hover: Option<sidebar::Nav>, selected: Option<sidebar::Nav>, hz: u32) {
+        let now = Instant::now();
+        let dt = frame::step_dt(self.frame.map(|f| (now - f).as_secs_f32()), hz);
+        // Search results use positional keys. A changed query must never leave a highlight on an unrelated result.
+        let reset = self.query.as_deref() != Some(query);
+        if reset {
+            self.query = Some(query.to_owned());
+            self.selected.weights.clear();
+            self.hover.weights.clear();
+        }
+        let still = reset || !winrust_common::motion::enabled();
+        self.moving = self.hover.update(hover, dt, still) | self.selected.update(selected, dt, still);
+        self.frame = self.moving.then_some(now);
+    }
+    pub(super) fn hot(&self, n: sidebar::Nav) -> f32 { self.hover.weights.get(&n).copied().unwrap_or(0.0) }
+    pub(super) fn chosen(&self, n: sidebar::Nav) -> f32 { self.selected.weights.get(&n).copied().unwrap_or(0.0) }
+}
+
+thread_local! { pub(super) static NAV_FX: RefCell<NavFx> = RefCell::new(NavFx::default()) }
 
 pub(super) fn ease_out(t: f32) -> f32 {
     1.0 - (1.0 - t.clamp(0.0, 1.0)).powi(3)
@@ -62,7 +113,7 @@ impl Fx {
     /// A new view appears.
     pub(super) fn enter(&mut self) {
         self.shown = None;
-        self.row = (None, 0.0);
+        self.row.weights.clear();
         self.switches.clear();
         (self.scroll, self.back_hover, self.preview_init) = (0.0, false, 0);
     }
@@ -84,13 +135,10 @@ impl Fx {
         self.moving |= t < 1.0;
         t.clamp(0.0, 1.0)
     }
-    pub(super) fn row_hover(&mut self, i: Option<usize>) -> f32 {
-        if self.row.0 != i {
-            self.row = (i, 0.0);
-        }
-        self.row.1 = self.step(self.row.1, i.is_some() as u8 as f32, 18.0);
-        self.row.1
+    pub(super) fn row_hover(&mut self, i: Option<usize>) {
+        self.moving |= self.row.update(i, self.dt, self.still);
     }
+    pub(super) fn row_light(&self, i: usize) -> f32 { self.row.weights.get(&i).copied().unwrap_or(0.0) }
     pub(super) fn back(&mut self) -> f32 {
         self.back = self.step(self.back, self.back_hover as u8 as f32, 16.0);
         self.back
@@ -133,6 +181,26 @@ impl Fx {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn navigation_highlights_reverse_and_settle() {
+        let mut h = Highlight::<usize>::default();
+        assert!(h.update(Some(1), 0.016, false));
+        let first = h.weights[&1];
+        assert!(first > 0.0 && first < 1.0);
+        assert!(h.update(Some(2), 0.016, false));
+        assert!(h.weights[&1] < first && h.weights[&1] > 0.0);
+        let outgoing = h.weights[&1];
+        assert!(h.update(Some(1), 0.016, false));
+        assert!(h.weights[&1] > outgoing);
+        for _ in 0..120 {
+            if !h.update(Some(1), 0.016, false) { break; }
+        }
+        assert_eq!(h.weights.len(), 1);
+        assert_eq!(h.weights[&1], 1.0);
+        assert!(!h.update(None, 0.016, true));
+        assert!(h.weights.is_empty());
+    }
 
     #[test]
     fn values_reach_their_target() {

@@ -114,7 +114,7 @@ pub(crate) unsafe fn step_nav_anim(h: HWND) {
     let target = nav_w_cur() as f32;
     let cur = nav_w_vis();
     let diff = target - cur;
-    if diff.abs() <= 0.6 {
+    if diff.abs() <= 0.6 || !winrust_common::motion::enabled() {
         NAV_W_VIS.set(target);
         stop_nav_anim(h);
     } else {

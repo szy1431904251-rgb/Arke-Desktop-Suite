@@ -143,16 +143,22 @@ pub(super) unsafe fn field(g: *mut GpGraphics, r: RECT, t: &Theme, d: i32, lit: 
 
 /// The chosen thing (a page in the sidebar, a segment, a status that is fine): a tinted film with a glowing edge.
 pub(super) unsafe fn chosen(g: *mut GpGraphics, r: RECT, t: &Theme, d: i32) {
+    unsafe { chosen_alpha(g, r, t, d, 1.0); }
+}
+
+/// The same selected film, cross-faded without changing the row or hit area.
+pub(super) unsafe fn chosen_alpha(g: *mut GpGraphics, r: RECT, t: &Theme, d: i32, opacity: f32) {
+    if opacity <= 0.0 { return; }
     let glow = if t.light { t.accent } else { mix(t.accent, WHITE, 0.35) };
     unsafe {
         if !t.square {
             // the edge glows outwards
             for (k, a) in [(3, 0.05), (2, 0.08), (1, 0.12)] {
-                fill_rounded_on(g, RECT { left: r.left - k, top: r.top - k, right: r.right + k, bottom: r.bottom + k }, glow, a, d + 2 * k);
+                fill_rounded_on(g, RECT { left: r.left - k, top: r.top - k, right: r.right + k, bottom: r.bottom + k }, glow, a * opacity, d + 2 * k);
             }
         }
-        gradient(g, r, argb(mix(t.accent, WHITE, 0.5), 0.26), argb(t.accent, 0.20), d, false);
-        outline(g, r, glow, 0.85, 1.3, d);
+        gradient(g, r, argb(mix(t.accent, WHITE, 0.5), 0.26 * opacity), argb(t.accent, 0.20 * opacity), d, false);
+        outline(g, r, glow, 0.85 * opacity, 1.3, d);
     }
 }
 

@@ -22,9 +22,9 @@ pub(crate) unsafe fn paint(hwnd: HWND) {
     let mut rc: RECT = zeroed();
     GetClientRect(hwnd, &mut rc);
     let (cw, ch) = (rc.right, rc.bottom);
-    let mem = CreateCompatibleDC(hdc);
-    let bmp = CreateCompatibleBitmap(hdc, cw, ch);
-    let ob = SelectObject(mem, bmp);
+    if cw <= 0 || ch <= 0 { EndPaint(hwnd, &ps); return; }
+    let buffer = present::begin(hdc, cw, ch);
+    let mem = if buffer.is_null() { hdc } else { buffer };
     let s = scale();
     let bgb = CreateSolidBrush(BG);
     FillRect(mem, &rc, bgb);
@@ -83,10 +83,7 @@ pub(crate) unsafe fn paint(hwnd: HWND) {
     }
 
     GdipDeleteGraphics(g);
-    BitBlt(hdc, 0, 0, cw, ch, mem, 0, 0, SRCCOPY);
-    SelectObject(mem, ob);
-    DeleteObject(bmp);
-    DeleteDC(mem);
+    if !buffer.is_null() { present::end(hwnd, hdc); }
     EndPaint(hwnd, &ps);
 }
 

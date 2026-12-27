@@ -247,6 +247,7 @@ unsafe extern "system" fn proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRE
             MENU_ROWS.take();
             clear_measurements();
             super::draw::CANVAS.take();
+            super::nav_motion::reset();
             autoscroll(h, false, 0, 0);
             KillTimer(h, SLIDE_TIMER);
             SLIDE_T.set(false);

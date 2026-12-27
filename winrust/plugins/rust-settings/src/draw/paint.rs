@@ -36,6 +36,15 @@ pub(crate) unsafe fn invalidate_sidebar(hwnd: HWND, rc: RECT) {
     }
 }
 
+/// On a stationary page, an animation tick only needs to redraw the changing sidebar.
+pub(crate) unsafe fn invalidate_animation(hwnd: HWND) {
+    let mut rc = RECT::default();
+    unsafe {
+        GetClientRect(hwnd, &mut rc);
+        invalidate_sidebar(hwnd, rc);
+    }
+}
+
 // Windows merges invalidations. A wider update must also paint the page.
 fn sidebar_only(update: RECT, rc: RECT, dpi: i32, still: Option<(i32, i32, i32)>) -> bool {
     still == Some((rc.right, rc.bottom, dpi)) && update.left == 0 && update.top == 0
@@ -59,7 +68,7 @@ unsafe fn paint_sidebar(hwnd: HWND, dc: HDC, rc: RECT, update: RECT) -> bool {
             let searching = !GetDlgItem(hwnd, sidebar::NAV_SEARCH).is_null();
             APP.with_borrow(|a| {
                 let mut ink = Ink::new(update, 1.0);
-                sidebar::paint(mem, a, &t, rc.bottom, searching, &mut ink);
+                sidebar::paint(mem, a, &t, rc.bottom, searching, &mut ink, frame::display_refresh_hz(hwnd));
                 ink.flush(mem, update, a);
             });
         }
@@ -88,6 +97,7 @@ pub(crate) unsafe fn paint(hwnd: HWND) {
         }
         if nav_dirty && paint_sidebar(hwnd, dc, rc, ps.rcPaint) {
             EndPaint(hwnd, &ps);
+            frame::set_animating(hwnd, frame::display_refresh_hz(hwnd), fx::NAV_FX.with_borrow(|f| f.moving));
             return;
         }
         forget_frame();
@@ -125,6 +135,7 @@ pub(crate) unsafe fn paint(hwnd: HWND) {
             let (scroll, come) = fx::FX.with_borrow_mut(|f| (f.scroll(p(target)), fx::ease_out(f.appear())));
             // the view comes in a little from below; no highlight while the rows move under the pointer
             let hover = a.hover.filter(|_| scroll == p(target));
+            fx::FX.with_borrow_mut(|f| f.row_hover(hover));
             let scroll = scroll - ((1.0 - come) * p(14) as f32) as i32;
             let mut ink = Ink::new(view, come);
             let saved = SaveDC(mem);
@@ -136,14 +147,14 @@ pub(crate) unsafe fn paint(hwnd: HWND) {
             } else if a.page == TOPBAR_PAGE && topbar_opts::is_home() {
                 topbar_opts::paint_home(mem, a, &t, cw, ch, scroll, &mut ink);
             } else {
-                paint_rows(mem, a, t, view, scroll, hover, &mut ink);
+                paint_rows(mem, a, t, view, scroll, &mut ink);
             }
             keys::paint(mem, a, &t, cw, scroll);
             RestoreDC(mem, saved);
             glass::fade(mem, view, 1.0 - come);
             (ink.clip, ink.alpha) = (rc, 1.0);
             paint_header(mem, a, &t, cw, app_search, &mut ink);
-            sidebar::paint(mem, a, &t, ch, searching, &mut ink);
+            sidebar::paint(mem, a, &t, ch, searching, &mut ink, hz);
             if let Some(r) = chrome::thumb_rect(a, cw, ch) {
                 let k = if a.thumb.is_some() { 0.5 } else { 0.25 };
                 glass::with_canvas(mem, |g| glass::fill_rounded_on(g, r, t.fg, k, if t.square { 0 } else { r.right - r.left }));
@@ -159,7 +170,7 @@ pub(crate) unsafe fn paint(hwnd: HWND) {
         EndPaint(hwnd, &ps);
         // the next frame, at the display's own rate, only while something moves
         let moving = fx::FX.with_borrow(|f| f.moving());
-        frame::set_animating(hwnd, hz, moving);
+        frame::set_animating(hwnd, hz, moving || fx::NAV_FX.with_borrow(|f| f.moving));
         if !moving {
             fx::FX.with_borrow_mut(|f| f.idle());
             APP.with_borrow(|a| {

@@ -11,7 +11,7 @@ pub(super) const SEARCH: (i32, i32) = (86, 116);
 pub(super) const NAV_SEARCH: i32 = 102;
 
 /// What the pointer is over in the sidebar.
-#[derive(Clone, Copy, PartialEq, Debug)]
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 pub(super) enum Nav {
     Logo,
     Search,
@@ -185,12 +185,15 @@ fn user_name() -> String {
     std::env::var("USERNAME").unwrap_or_default()
 }
 
-pub(super) unsafe fn paint(mem: HDC, a: &App, t: &Theme, ch: i32, searching: bool, ink: &mut Ink) {
+pub(super) unsafe fn paint(mem: HDC, a: &App, t: &Theme, ch: i32, searching: bool, ink: &mut Ink, hz: u32) {
     let p = |v: i32| v * a.dpi / 96;
     let rd = |v: i32| if t.square { 0 } else { p(v) };
     let list = entries(&a.pages, &a.nav_query);
     let scroll = p(a.nav_scroll.clamp(0, max_scroll(list.len(), ch * 96 / a.dpi.max(1))));
-    let hot = |n: Nav| if a.nav_hover == Some(n) { 1.0 } else { 0.0 };
+    let chosen = if a.home { Some(Nav::Logo) } else { list.iter().position(|e| e.page == a.page && e.name.is_empty()).map(Nav::Item) };
+    fx::NAV_FX.with_borrow_mut(|f| f.update(&a.nav_query, a.nav_hover, chosen, hz));
+    let hot = |n: Nav| fx::NAV_FX.with_borrow(|f| f.hot(n));
+    let selection = |n: Nav| fx::NAV_FX.with_borrow(|f| f.chosen(n));
     let (lg, sp, us, foot) = (logo(a.dpi), search_pill(a.dpi), user_pill(ch, a.dpi), ch - p(FOOT));
     let tint = |c: u32| if t.square { t.accent } else if t.light { c } else { mix(c, rgb(255, 255, 255), 0.3) };
     let row = |i: usize| RECT { left: p(16), top: p(NAV_TOP + NAV_H * i as i32) - scroll, right: p(SIDE - 16), bottom: p(NAV_TOP + NAV_H * (i as i32 + 1) - 3) - scroll };
@@ -211,11 +214,8 @@ pub(super) unsafe fn paint(mem: HDC, a: &App, t: &Theme, ch: i32, searching: boo
         };
         glass::with_canvas(mem, |g| {
             glass::card(g, lg, t, rd(24));
-            if a.home {
-                glass::chosen(g, lg, t, rd(24));
-            } else {
-                glass::fill_rounded_on(g, lg, t.fg, 0.05 * hot(Nav::Logo), rd(24));
-            }
+            glass::fill_rounded_on(g, lg, t.fg, 0.05 * hot(Nav::Logo) * (1.0 - selection(Nav::Logo)), rd(24));
+            glass::chosen_alpha(g, lg, t, rd(24), selection(Nav::Logo));
             let mark = RECT { left: lg.left + p(10), top: lg.top + p(12), right: lg.left + p(42), bottom: lg.top + p(44) };
             glass::fill_rounded_on(g, mark, if t.light { t.accent } else { mix(t.accent, rgb(255, 255, 255), 0.25) }, if t.square { 1.0 } else { 0.75 }, rd(16));
             glass::field(g, sp, t, rd(30), hot(Nav::Search));
@@ -246,12 +246,10 @@ pub(super) unsafe fn paint(mem: HDC, a: &App, t: &Theme, ch: i32, searching: boo
         let saved = SaveDC(mem);
         IntersectClipRect(mem, 0, p(NAV_TOP - 4), p(SIDE), foot);
         glass::with_canvas(mem, |g| {
-            for (i, e) in list.iter().enumerate().filter(|(i, _)| shown(&row(*i))) {
-                if current(e) {
-                    glass::chosen(g, row(i), t, rd(16));
-                } else {
-                    glass::fill_rounded_on(g, row(i), t.fg, 0.07 * hot(Nav::Item(i)), rd(16));
-                }
+            for (i, _) in list.iter().enumerate().filter(|(i, _)| shown(&row(*i))) {
+                let k = selection(Nav::Item(i));
+                glass::fill_rounded_on(g, row(i), t.fg, 0.07 * hot(Nav::Item(i)) * (1.0 - k), rd(16));
+                glass::chosen_alpha(g, row(i), t, rd(16), k);
             }
             for (i, b, w) in &badges {
                 match b {

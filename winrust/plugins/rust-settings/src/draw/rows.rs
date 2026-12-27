@@ -5,7 +5,7 @@ use super::values::{Value, groups, value, value_switch, value_text};
 use super::video::walls_row;
 use super::*;
 
-pub(super) unsafe fn paint_rows(mem: HDC, a: &App, t: Theme, view: RECT, scroll: i32, hover: Option<usize>, ink: &mut Ink) {
+pub(super) unsafe fn paint_rows(mem: HDC, a: &App, t: Theme, view: RECT, scroll: i32, ink: &mut Ink) {
     unsafe {
         let Some(pg) = a.pages.get(a.page) else { return };
         let cw = view.right;
@@ -56,10 +56,8 @@ pub(super) unsafe fn paint_rows(mem: HDC, a: &App, t: Theme, view: RECT, scroll:
                     glass::fill_rounded_on(g, inset(r, p(4)), t.fg, 0.1, rd(20));
                     glass::fill_rounded_on(g, RECT { left: r.left + p(6), top: r.top + p(14), right: r.left + p(9), bottom: r.bottom - p(14) }, t.accent, 1.0, rd(3));
                 }
-                if hover == Some(i) {
-                    let k = fx::FX.with_borrow_mut(|f| f.row_hover(hover));
-                    glass::fill_rounded_on(g, inset(r, p(4)), t.fg, 0.07 * k, rd(20));
-                }
+                let k = fx::FX.with_borrow(|f| f.row_light(i));
+                if k > 0.0 { glass::fill_rounded_on(g, inset(r, p(4)), t.fg, 0.07 * k, rd(20)); }
             });
             let (row, hint) = match row { Row::Hint(inner, h) => (inner.as_ref(), Some(h.as_str())), r => (r, None) };
             match row {

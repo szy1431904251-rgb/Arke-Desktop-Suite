@@ -136,6 +136,7 @@ pub(crate) unsafe fn close_subview(hwnd: HWND) -> bool {
     });
     if closed {
         APP.with_borrow_mut(|a| { (a.scroll, a.hover, a.armed) = (0, None, None); });
+        fx::FX.with_borrow_mut(|f| f.enter());
         unsafe {
             refresh_page(hwnd);
             InvalidateRect(hwnd, null(), 0);

@@ -36,15 +36,15 @@ pub(super) unsafe fn paint(h: HWND) {
 
     // the section list
     let secs = sections();
+    let motion = winrust_common::motion::enabled();
+    let (indicator, moving) = nav_motion::indicator(SEC.get().min(secs.len() - 1), crate::now_ms(), motion);
+    if moving { ANIM.set(true); }
     let nav_h = NAV_H.min((content_h(h) - NAV_TOP - 50) / secs.len() as i32); // a low window: they stay clear of the search
     for (i, (glyph, name, _)) in secs.iter().enumerate() {
         let r = RECT { left: sc(10), top: sc(NAV_TOP + nav_h * i as i32), right: sc(SIDE_W - 10), bottom: sc(NAV_TOP + nav_h * (i as i32 + 1) - 2) };
         let sel = i == SEC.get();
         if sel || over(&r, hov) {
             fill(dc, r, if sel { line } else { mix(side, p.text, 0.05) }, sc(16));
-        }
-        if sel {
-            fill(dc, RECT { left: r.left, top: r.top + sc(10), right: r.left + sc(3), bottom: r.bottom - sc(10) }, p.accent, sc(3));
         }
         if sel && keys && IN_SIDE.get() {
             fill(dc, RECT { top: r.bottom - sc(2), ..r }, p.accent, 0);
@@ -57,7 +57,7 @@ pub(super) unsafe fn paint(h: HWND) {
         let tr = RECT { left: r.left + sc(46), ..r };
         let (tw, _) = text_size(dc, f_body, name);
         let name_c = if sel { p.text } else { mix(p.dim, p.text, 0.5) };
-        if tw > tr.right - tr.left && (sel || over(&r, hov)) {
+        if motion && tw > tr.right - tr.left && (sel || over(&r, hov)) {
             let off = slide_offset(tw - (tr.right - tr.left), SLIDE.get());
             ANIM.set(true);
             let csaved = SaveDC(dc);
@@ -68,6 +68,12 @@ pub(super) unsafe fn paint(h: HWND) {
             text(dc, name, tr, name_c, DT_LEFT);
         }
         hits.push((r, Hit::Side(i)));
+    }
+
+    // Only the marker travels; the active color, keyboard focus, and hit targets are already at their destination.
+    if nav_h > 22 {
+        let y = ((NAV_TOP as f32 + nav_h as f32 * indicator) * SCALE.get()).round() as i32;
+        fill(dc, RECT { left: sc(10), top: y + sc(10), right: sc(13), bottom: y + sc(nav_h - 12) }, p.accent, sc(3));
     }
 
     // the settings search, at the foot of the section list: what is typed finds a setting in every section at once

@@ -28,6 +28,7 @@ mod layout;
 mod menu_keys;
 mod open;
 mod panel;
+mod presence;
 mod panel_keys;
 mod pos;
 mod start_bar;

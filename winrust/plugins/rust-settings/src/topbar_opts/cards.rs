@@ -174,7 +174,7 @@ pub(crate) unsafe fn paint_home(mem: HDC, a: &App, t: &Theme, cw: i32, ch: i32, 
             continue;
         }
         let (glyph, color, title, sub) = card_meta(v);
-        let hot = a.hover == Some(i);
+        let hot = fx::FX.with_borrow(|f| f.row_light(i));
         let bt = r.top + (r.bottom - r.top - badge_sz) / 2;
         let badge = RECT { left: r.left + p(16), top: bt, right: r.left + p(16) + badge_sz, bottom: bt + badge_sz };
         let tint = if t.square { t.accent } else if t.light { color } else { mix(color, rgb(255, 255, 255), 0.15) };
@@ -189,7 +189,7 @@ pub(crate) unsafe fn paint_home(mem: HDC, a: &App, t: &Theme, cw: i32, ch: i32, 
         unsafe {
             glass::with_canvas(mem, |g| {
                 glass::card(g, r, t, rd(28));
-                if hot { glass::chosen(g, r, t, rd(28)); }
+                glass::chosen_alpha(g, r, t, rd(28), hot);
                 glass::fill_rounded_on(g, badge, tint, if t.square { 1.0 } else { 0.85 }, rd(18));
                 if v == TopbarView::Island {
                     let (cx, cy) = ((badge.left + badge.right) / 2, (badge.top + badge.bottom) / 2);
@@ -210,7 +210,7 @@ pub(crate) unsafe fn paint_home(mem: HDC, a: &App, t: &Theme, cw: i32, ch: i32, 
                 ink.body(12.0, label, *pr, if *on { crate::sidebar::good(t) } else { t.dim }, DT_CENTER);
             }
             let title_right = pill.as_ref().map_or(right_edge, |(_, _, pr)| (pr.left - p(8)).max(tx));
-            ink.icon(12.0, "\u{E76C}", RECT { left: r.right - p(26), top: r.top, right: r.right - p(12), bottom: r.bottom }, if hot { t.accent } else { mix(t.dim, t.fg, 0.35) }, DT_CENTER);
+            ink.icon(12.0, "\u{E76C}", RECT { left: r.right - p(26), top: r.top, right: r.right - p(12), bottom: r.bottom }, mix(mix(t.dim, t.fg, 0.35), t.accent, hot), DT_CENTER);
             ink.bold(14.0, &title, RECT { left: tx, top: r.top + p(15), right: title_right, bottom: r.top + p(37) }, t.fg, DT_LEFT);
             ink.body(12.0, &sub, RECT { left: tx, top: r.top + p(40), right: right_edge, bottom: r.bottom - p(12) }, sub_fg, DT_LEFT | DT_WORDBREAK);
         }

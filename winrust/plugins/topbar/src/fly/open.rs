@@ -131,10 +131,10 @@ fn show_panel(k: Kind, catalog: Option<std::thread::JoinHandle<()>>, activate: b
         let sys_start_y = if vert() && k == Kind::Start { crate::barmon::top() + crate::bar_layout(crate::BAR.load(Relaxed) as HWND).btn_pos(0) } else { 0 };
         let quiet = PREVIEW.load(Relaxed) && crate::liquid::PICTURE.get().is_some(); // drawn into a picture, not shown
         let class = wide("topbar_fly");
-        // the macOS style: glass, so not layered (DWM blurs only behind plain windows), and no fade: it is there at once
+        // Glass uses per-pixel layered composition; its entry fades in place without moving the captured backdrop.
         let glass = fly_glass(k);
         // with Windows' animation effects off the flyout is there opaque at its place at once
-        let animate = !glass && winrust_common::motion::enabled();
+        let animate = !quiet && winrust_common::motion::enabled();
         // Compute geometry and create the flyout in PER_MONITOR_AWARE_V2 at the main bar monitor's live DPI:
         // topbar is system-DPI-aware, so after a live display-scale change barmon::rect() is virtualized while
         // the flyout window itself runs in physical pixels at the new DPI.
@@ -172,7 +172,10 @@ fn show_panel(k: Kind, catalog: Option<std::thread::JoinHandle<()>>, activate: b
             } else {
                 (bar_top_y - if w7 { 0 } else { sc(8) } - h).max(mt + sc(8))
             };
-            let hw = CreateWindowExW(WS_EX_TOOLWINDOW | WS_EX_TOPMOST | if glass { 0 } else { WS_EX_LAYERED }, class.as_ptr(), null(), WS_POPUP, x, if animate { fy + sc(14) } else { fy }, w, h, null_mut(), null_mut(), GetModuleHandleW(null()), null());
+            PRESENCE_DIR.set(presence::direction(crate::second::current_edge()));
+            OPEN_PROGRESS.set(if animate { if glass { 0.16 } else { 0.0 } } else { 1.0 });
+            let (px, py) = presence::position((x, fy), PRESENCE_DIR.get(), if glass { 0 } else { sc(14) }, OPEN_PROGRESS.get());
+            let hw = CreateWindowExW(WS_EX_TOOLWINDOW | WS_EX_TOPMOST | if glass { 0 } else { WS_EX_LAYERED }, class.as_ptr(), null(), WS_POPUP, px, py, w, h, null_mut(), null_mut(), GetModuleHandleW(null()), null());
             if hw.is_null() { return null_mut(); }
             if quiet {
                 // nothing of it is on screen: the pointer and its wheel go to what is under it
@@ -246,6 +249,7 @@ fn show_panel(k: Kind, catalog: Option<std::thread::JoinHandle<()>>, activate: b
             SetTimer(hw, 1, 1000, None);
         }
         if animate {
+            T0.set(now_ms()); // time the entry from the first ready frame, not initialization
             winrust_common::frames::next(hw, 3);
         }
     }

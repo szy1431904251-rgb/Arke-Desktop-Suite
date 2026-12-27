@@ -175,7 +175,7 @@ pub(crate) fn cancel_all() {
 /// Intercepts vertical `WM_MOUSEWHEEL` on a folder list when smooth scrolling is enabled.
 /// Returns `true` when consumed; returns `false` for Ctrl/Shift modifiers, desktop, disabled state or zero lines.
 pub(crate) unsafe fn on_wheel(h: HWND, wp: WPARAM) -> bool {
-    if !on() || desk() || SendMessageW(h, LVM_GETVIEW, 0, 0) == LV_VIEW_LIST as isize { return false; }
+    if !on() || !winrust_common::motion::enabled() || desk() || SendMessageW(h, LVM_GETVIEW, 0, 0) == LV_VIEW_LIST as isize { cancel(h); return false; }
     let keys = (wp & 0xFFFF) as u32;
     if keys & (MK_CONTROL | MK_SHIFT) != 0 {
         cancel(h);
@@ -204,6 +204,7 @@ pub(crate) unsafe fn on_wheel(h: HWND, wp: WPARAM) -> bool {
 
 /// Drives one vblank-paced smooth-scroll frame for `h`.
 pub(crate) unsafe fn on_timer(h: HWND) {
+    if !winrust_common::motion::enabled() { cancel(h); return; }
     let (_, row_snap) = scroll_metrics(h);
     let now = Instant::now();
     let (step_px, still_active) = SCROLLS.with_borrow_mut(|m| {

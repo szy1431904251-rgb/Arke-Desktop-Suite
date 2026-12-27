@@ -20,6 +20,7 @@ impl Surface {
         self.bitmap=bitmap; self.bits=bits; self.wh=(w,h,dib);
         true
     }
+    pub fn dimensions(&self) -> (i32, i32) { (self.wh.0, self.wh.1) }
     pub unsafe fn font(&mut self, face:&'static str, px:i32, weight:i32)->HFONT{
         if let Some(f)=self.fonts.iter().find(|f| (f.0,f.1,f.2)==(face,px,weight)){return f.3;}
         let f=CreateFontW(-px,0,0,0,weight,0,0,0,1,0,0,5,0,wide(face).as_ptr());

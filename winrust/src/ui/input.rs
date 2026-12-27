@@ -245,6 +245,7 @@ pub(crate) unsafe extern "system" fn proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: 
         }
         WM_LBUTTONUP => {
             if let Some(i) = hit(hwnd, lp) {
+                present::interaction();
                 click(hwnd, i);
             } else if SETTINGS.get().is_some() {
                 close_settings_if_outside(hwnd, lp);
@@ -262,6 +263,7 @@ pub(crate) unsafe extern "system" fn proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: 
         },
         WM_LANG_DONE => lang_changed(hwnd, wp != 0),
         WM_DONE => finished(hwnd),
+        WM_TIMER if wp == present::FRAME => present::frame(hwnd),
         WM_TIMER if wp == 1 => {
             InvalidateRect(hwnd, null(), 0); // the progress page's animation
         }

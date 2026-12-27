@@ -64,5 +64,5 @@ pub(crate) fn enabled() -> bool {
 pub(crate) use capture::{aside, forget, home, note, refresh};
 pub(crate) use gpu::{ready, stop, sync_gpu, warm};
 pub(crate) use strip::repaint_strip;
-pub(crate) use surface::{base, finish, present};
+pub(crate) use surface::{base, finish, present, present_with_alpha, show_frame};
 pub(crate) use tilt_fill::{Span, adopt, fill, frame, release, tilt};

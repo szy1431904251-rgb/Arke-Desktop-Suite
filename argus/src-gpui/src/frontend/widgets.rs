@@ -189,8 +189,19 @@ pub(in crate::frontend) struct Slide {
     /// The transform it is drawn gliding with, until the glide ends.
     pub live: Option<LiveTransform>,
     pub to: Option<(f32, f32)>,
+    /// Prevent the deferred completion of an interrupted glide clearing its successor.
+    generation: u64,
     /// The page visit it was last drawn in.
     pub epoch: u64,
+}
+
+/// The selection rectangle as currently drawn, not the previous target.
+/// The transform scales the pill including its one-pixel border.
+fn drawn_selection(target: (f32, f32), transform: LiveTransformValue) -> (f32, f32) {
+    (
+        target.0 + f32::from(transform.offset.x),
+        (target.1 + 2.) * transform.scale_x - 2.,
+    )
 }
 
 /// An option of a segmented control and where its selection was drawn.
@@ -690,24 +701,37 @@ impl Desktop {
                 selected,
                 live: None,
                 to: geometry,
+                generation: 0,
                 epoch,
             });
-            if slide.epoch != epoch {
+            if slide.epoch != epoch
+                || cx.reduce_motion()
+                || (slide.selected == selected && geometry != slide.to)
+            {
+                // First visits, reflow and reduced motion take their new place
+                // directly; a stale offset must not survive a layout change.
                 slide.epoch = epoch;
                 slide.live = None;
                 slide.selected = selected;
+                slide.generation = slide.generation.wrapping_add(1);
                 motions.stop(&glide);
             } else if slide.selected != selected {
+                // Retarget from the pixels already painted if another option
+                // is clicked before the previous selection reaches its goal.
+                let from = slide.to.map(|target| {
+                    slide.live.as_ref().map_or(target, |live| {
+                        drawn_selection(target, live.get())
+                    })
+                });
                 slide.selected = selected;
                 slide.live = None;
-                // Glide over `SLIDE` on `theme::ease_move`. Laid out at the
-                // new choice and drawn gliding there with a live transform
-                // (moved, and stretched without thickening its ring or
-                // changing its corners), so that the view around it replays
-                // its paint instead of rendering on every frame of the glide.
-                if let (Some((from_x, from_width)), Some((x, width))) = (slide.to, geometry)
+                slide.generation = slide.generation.wrapping_add(1);
+                let generation = slide.generation;
+                motions.stop(&glide);
+                // Keep layout/hit-testing at the new choice; only its
+                // background pill is animated by the retained paint transform.
+                if let (Some((from_x, from_width)), Some((x, width))) = (from, geometry)
                     && (from_x, from_width) != (x, width)
-                    && !cx.reduce_motion()
                 {
                     let transform = LiveTransform::default();
                     let stepped = transform.clone();
@@ -735,7 +759,9 @@ impl Desktop {
                             });
                         },
                         move |_| {
-                            if let Some(slide) = slides.borrow_mut().get_mut(&key) {
+                            if let Some(slide) = slides.borrow_mut().get_mut(&key)
+                                && slide.generation == generation
+                            {
                                 slide.live = None;
                             }
                         },
@@ -743,9 +769,7 @@ impl Desktop {
                     slide.live = Some(transform);
                 }
             }
-            if geometry.is_some() {
-                slide.to = geometry;
-            }
+            slide.to = geometry;
             (slide.to, slide.live.clone())
         };
         let mut track = div()
@@ -2046,5 +2070,37 @@ mod select_tests {
             open.activate(i);
             check(&open);
         }
+    }
+}
+
+#[cfg(test)]
+mod slide_tests {
+    use super::drawn_selection;
+    use gpui_kit::{LiveTransformValue, point, px};
+
+    #[test]
+    fn a_quick_retarget_starts_at_the_painted_left_and_width() {
+        // Moving from a narrow button into a wider one is halfway complete.
+        let drawn = drawn_selection(
+            (100., 80.),
+            LiveTransformValue {
+                offset: point(px(-45.), px(0.)),
+                scale_x: 62. / 82.,
+                ..LiveTransformValue::default()
+            },
+        );
+        assert_eq!(drawn.0, 55.);
+        assert!((drawn.1 - 60.).abs() < 0.001);
+        // Returning to the narrow option must retain that painted rectangle.
+        let reversed = drawn_selection(
+            (10., 40.),
+            LiveTransformValue {
+                offset: point(px(drawn.0 - 10.), px(0.)),
+                scale_x: (drawn.1 + 2.) / 42.,
+                ..LiveTransformValue::default()
+            },
+        );
+        assert_eq!(reversed.0, drawn.0);
+        assert!((reversed.1 - drawn.1).abs() < 0.001);
     }
 }

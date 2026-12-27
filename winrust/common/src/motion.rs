@@ -23,3 +23,28 @@ pub fn enabled() -> bool {
     }
     ON.load(Relaxed)
 }
+
+/// Opacity for a short, time-based entrance or crossfade. Ease out quickly so
+/// controls feel immediate, including after a missed frame. 255 ends the clock.
+pub fn blend_alpha(elapsed: std::time::Duration, duration: std::time::Duration) -> u8 {
+    if elapsed >= duration { return 255; }
+    let t = elapsed.as_secs_f64() / duration.as_secs_f64();
+    (255.0 * (1.0 - (1.0 - t).powi(3))).round() as u8
+}
+
+#[cfg(test)]
+mod tests {
+    use super::blend_alpha;
+    use std::time::Duration;
+    #[test]
+    fn blend_is_monotonic_and_settles_even_after_a_missed_frame() {
+        let ms = Duration::from_millis;
+        let phases: Vec<_> = (0..=151).map(|t| blend_alpha(ms(t), ms(150))).collect();
+        assert_eq!(phases[0], 0);
+        assert!(phases.windows(2).all(|v| v[0] <= v[1]));
+        assert!(phases[75] > 190);
+        assert_eq!(phases[150], 255);
+        assert_eq!(phases[151], 255);
+        assert_eq!(blend_alpha(ms(0), ms(0)), 255);
+    }
+}

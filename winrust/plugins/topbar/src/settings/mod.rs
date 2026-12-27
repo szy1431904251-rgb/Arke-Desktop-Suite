@@ -100,6 +100,7 @@ mod draw_rows;
 mod field;
 mod line;
 mod nav;
+mod nav_motion;
 mod preferences;
 mod reset;
 mod rows;

@@ -232,6 +232,10 @@ pub(crate) unsafe fn finish(hwnd: HWND, bits: *mut u32, w: i32, h: i32) {
 /// Shows the frame painted over `base`: GDI leaves alpha at 0 where it drew, so the solid part of each row is made
 /// opaque again and the soft corners are put back as they were cut.
 pub(crate) unsafe fn present(hwnd: HWND, dc: HDC, bits: *mut u32, w: i32, h: i32) {
+    present_with_alpha(hwnd, dc, bits, w, h, 255);
+}
+
+pub(crate) unsafe fn present_with_alpha(hwnd: HWND, dc: HDC, bits: *mut u32, w: i32, h: i32, alpha: u8) {
     if bits.is_null() || w <= 0 || h <= 0 {
         return;
     }
@@ -262,14 +266,20 @@ pub(crate) unsafe fn present(hwnd: HWND, dc: HDC, bits: *mut u32, w: i32, h: i32
     if dim_k > 0 {
         crate::dim::darken_pixels(frame, dim_k);
     }
+    show_frame(hwnd, dc, w, h, alpha);
+    trace("present", t0, w, h);
+}
+
+/// Show an already composed bitmap (including its own per-pixel corner alpha).
+pub(crate) unsafe fn show_frame(hwnd: HWND, dc: HDC, w: i32, h: i32, alpha: u8) -> bool {
+    if PICTURE.get().is_some() { return true; }
     let mut wr: RECT = std::mem::zeroed();
-    GetWindowRect(hwnd, &mut wr);
+    if GetWindowRect(hwnd, &mut wr) == 0 { return false; }
     let size = SIZE { cx: w, cy: h };
     let src = POINT { x: 0, y: 0 };
     let dst = POINT { x: wr.left, y: wr.top };
-    let blend = BLENDFUNCTION { BlendOp: AC_SRC_OVER as u8, BlendFlags: 0, SourceConstantAlpha: 255, AlphaFormat: AC_SRC_ALPHA as u8 };
-    UpdateLayeredWindow(hwnd, null_mut(), &dst, &size, dc, &src, 0, &blend, ULW_ALPHA);
-    trace("present", t0, w, h);
+    let blend = BLENDFUNCTION { BlendOp: AC_SRC_OVER as u8, BlendFlags: 0, SourceConstantAlpha: alpha, AlphaFormat: AC_SRC_ALPHA as u8 };
+    UpdateLayeredWindow(hwnd, null_mut(), &dst, &size, dc, &src, 0, &blend, ULW_ALPHA) != 0
 }
 
 /// `topbar --preview <panel>` with OXID_PREVIEW_SHOT=<file.bmp>: every frame is written to that file instead of

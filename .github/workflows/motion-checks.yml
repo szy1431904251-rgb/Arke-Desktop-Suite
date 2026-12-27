@@ -1,0 +1,66 @@
+name: UI motion checks
+on:
+  push:
+    branches: [main, "feat/**"]
+    paths:
+      - 'winrust/common/src/motion.rs'
+      - 'winrust/src/ui/**'
+      - 'winrust/tests/launcher_motion.rs'
+      - 'winrust/plugins/topbar/**'
+      - 'winrust/plugins/rust-explorer/**'
+      - 'winrust/plugins/rust-settings/**'
+      - 'argus/src-gpui/src/frontend/**'
+      - '.github/workflows/motion-checks.yml'
+  pull_request:
+    paths:
+      - 'winrust/**'
+      - 'argus/src-gpui/src/frontend/**'
+      - '.github/workflows/motion-checks.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+concurrency:
+  group: motion-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  win32:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: winrust
+      - name: Exercise motion code without launching or installing the shell
+        working-directory: winrust
+        shell: pwsh
+        run: |
+          cargo test --locked -p winrust-common motion::tests
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          cargo test --locked -p topbar fly::presence::tests
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          cargo test --locked -p topbar selection_retargets_from_current_position_and_stops
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          cargo test --locked -p rust-explorer navigation_motion::tests
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          cargo test --locked -p rust-settings navigation_highlights_reverse_and_settle
+
+  gpui:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: argus
+      - name: Check arrival, retargeting and live-frame shutdown
+        working-directory: argus
+        shell: pwsh
+        run: |
+          cargo test --locked -p argus --lib arrival_tests
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          cargo test --locked -p argus --lib slide_tests
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          cargo test --locked -p argus --lib reduced_motion_finishes_live_transforms_and_stops_frames

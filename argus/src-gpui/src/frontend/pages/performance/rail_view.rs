@@ -33,6 +33,82 @@ const CARD_HORIZONTAL_PADDING: f32 = 40.;
 /// captions inside the frames: `@container perf (max-height: 640px)`.
 const SHORT_CARD: f32 = 640.;
 
+/// A device's detail card (CPU and disks have a second page of their own).
+/// The visible card slides as one, sharing its offset with the chart layer;
+/// its layout and click targets are never delayed by the motion.
+#[derive(Clone, Default)]
+struct CardArrival {
+    device: String,
+    index: usize,
+    details: Option<DevicePage>,
+    epoch: u64,
+    from: f32,
+    started: Option<Instant>,
+    duration: Duration,
+}
+
+impl CardArrival {
+    fn offset(&self, now: Instant) -> f32 {
+        let Some(started) = self.started else { return 0. };
+        let elapsed = now.saturating_duration_since(started);
+        if elapsed.is_zero() {
+            return self.from;
+        }
+        if elapsed >= self.duration {
+            return 0.;
+        }
+        let t = elapsed.as_secs_f32() / self.duration.as_secs_f32();
+        self.from * (1. - theme::ease_enter(t))
+    }
+
+    /// Called from the retained page only when it draws. The old offset is
+    /// sampled before retargeting, so quickly switching pages cannot jump
+    /// to a fresh entrance distance mid-flight.
+    fn update(
+        &mut self,
+        device: String,
+        index: usize,
+        details: Option<DevicePage>,
+        epoch: u64,
+        animate: bool,
+        now: Instant,
+    ) -> f32 {
+        let first = self.device.is_empty() || self.epoch != epoch;
+        let changed_device = device != self.device;
+        let changed_details = self.details != details;
+        if first || !animate {
+            self.started = None;
+        } else if changed_device || changed_details {
+            let offset = self.offset(now);
+            let (distance, duration) = if changed_device {
+                (
+                    (index as f32 - self.index as f32).signum() * 16.,
+                    Duration::from_millis(250),
+                )
+            } else {
+                (
+                    if details == Some(DevicePage::Details) { 10. } else { -10. },
+                    Duration::from_millis(180),
+                )
+            };
+            self.from = if offset.abs() > 0.01 { offset } else { distance };
+            self.duration = duration;
+            self.started = Some(now);
+        }
+        self.device = device;
+        self.index = index;
+        self.details = details;
+        self.epoch = epoch;
+        let offset = self.offset(now);
+        if offset.abs() <= 0.01 {
+            self.started = None;
+            0.
+        } else {
+            offset
+        }
+    }
+}
+
 /// A row's height: its title and, under it, the device's name, both wrapped
 /// to `width`, then one line of readings. The selection marker follows these
 /// heights, including when the rail is resized or the user changes the base
@@ -1438,39 +1514,35 @@ impl Desktop {
         }
         // Drawn after the rows, over them.
         list = list.children(raised);
-        // Replace the device at full contrast and slide it from its direction
-        // in the list. Layout stays in place so the scroll range is stable.
+        // Replace the selected device or its Overview/Details subpage with
+        // a brief entrance. A whole-page entrance already moves the card.
         let arrival = window.use_keyed_state("perf-device-arrival", cx, |_, _| {
-            (String::new(), 0usize, 0f32, None::<Instant>)
+            CardArrival::default()
         });
-        let (previous_id, previous_index, mut direction, mut started) = arrival.read(cx).clone();
         let current_id = selected.as_ref().map(|d| d.id.clone()).unwrap_or_default();
-        if previous_id != current_id {
-            if !previous_id.is_empty() {
-                direction = (selected_index as f32 - previous_index as f32).signum();
-                started = Some(Instant::now());
-                self.perf.device_scroll.set_offset(point(px(0.), px(0.)));
-            }
-            arrival.update(cx, |state, _| {
-                *state = (current_id, selected_index, direction, started)
-            });
+        let details = selected.as_ref().and_then(|d| match d.kind {
+            "cpu" => Some(self.perf.cpu_page),
+            "disk" => Some(self.perf.disk_page),
+            _ => None,
+        });
+        let previous = arrival.read(cx);
+        if !previous.device.is_empty() && previous.device != current_id {
+            self.perf.device_scroll.set_offset(point(px(0.), px(0.)));
         }
-        let progress = started
-            .filter(|_| !cx.reduce_motion())
-            .map(|at| (at.elapsed().as_secs_f32() / 0.25).min(1.))
-            .unwrap_or(1.);
-        let arriving = if progress < 1. {
+        let animate_card = !cx.reduce_motion() && !self.page_entering(cx);
+        let offset = arrival.update(cx, |state, _| {
+            state.update(
+                current_id, selected_index, details, self.nav.page_epoch,
+                animate_card, Instant::now(),
+            )
+        });
+        let moving = offset != 0.;
+        if moving {
             window.request_animation_frame();
-            theme::ease_out(progress)
-        } else {
-            1.
-        };
-        let offset = point(
-            px(0.),
-            window.pixel_snap(px(direction * 16. * (1. - arriving))),
-        );
+        }
+        let offset = point(px(0.), window.pixel_snap(px(offset)));
         // Give the separately painted charts the same offset and viewport.
-        self.charts.slide = (progress < 1.).then(|| charts::DeviceSlide {
+        self.charts.slide = moving.then(|| charts::DeviceSlide {
             offset,
             viewport: Rc::new(Cell::new(Bounds::default())),
         });
@@ -1611,5 +1683,42 @@ impl Desktop {
             })
             .child(device_card)
             .into_any_element()
+    }
+}
+
+
+#[cfg(test)]
+mod arrival_tests {
+    use super::{CardArrival, DevicePage};
+    use std::time::{Duration, Instant};
+
+    #[test]
+    fn subpage_changes_glide_and_quick_switches_do_not_jump() {
+        let mut arrival = CardArrival::default();
+        let now = Instant::now();
+        let mut update = |details, at, animate| {
+            arrival.update("cpu".into(), 0, Some(details), 1, animate, at)
+        };
+        assert_eq!(update(DevicePage::Overview, now, true), 0.);
+        assert_eq!(update(DevicePage::Details, now, true), 10.);
+        let later = now + Duration::from_millis(50);
+        let halfway = update(DevicePage::Details, later, true);
+        assert!(halfway > 0. && halfway < 10.);
+        assert_eq!(update(DevicePage::Overview, later, true), halfway);
+        assert_eq!(update(DevicePage::Overview, later + Duration::from_millis(180), true), 0.);
+    }
+
+    #[test]
+    fn motion_preferences_and_page_reentry_snap_to_rest() {
+        let mut arrival = CardArrival::default();
+        let now = Instant::now();
+        let mut update = |id: &str, index, epoch, animate| {
+            arrival.update(id.into(), index, None, epoch, animate, now)
+        };
+        assert_eq!(update("cpu", 0, 1, true), 0.);
+        assert_eq!(update("disk", 1, 1, true), 16.);
+        assert_eq!(update("disk", 1, 1, false), 0.);
+        assert_eq!(update("disk", 1, 1, true), 0.);
+        assert_eq!(update("cpu", 0, 2, true), 0.);
     }
 }

@@ -337,9 +337,27 @@ impl LiveMotions {
     /// Sets every animation's values for `now`; those past their end take
     /// their last values and leave, and their `done` runs after this frame.
     pub(super) fn tick(&self, now: Instant, cx: &mut App) {
-        for done in self.step(now) {
+        let finished = if cx.reduce_motion() {
+            self.finish()
+        } else {
+            self.step(now)
+        };
+        for done in finished {
             cx.defer(done);
         }
+    }
+
+    /// Accessibility can be changed while a transform is running. Snap all
+    /// values to their final state, including cleanup, on the next frame.
+    fn finish(&self) -> Vec<Done> {
+        self.motions
+            .borrow_mut()
+            .drain(..)
+            .filter_map(|mut motion| {
+                (motion.step)(motion.duration);
+                motion.done.take()
+            })
+            .collect()
     }
 
     /// Sets every animation's values for `now` and returns the `done` of
@@ -383,4 +401,22 @@ mod tests {
             point(px(200.), px(10.))
         );
     }
+
+    #[test]
+    fn reduced_motion_finishes_live_transforms_and_stops_frames() {
+        use super::LiveMotions;
+        use std::{cell::Cell, rc::Rc, time::Duration};
+        let motions = LiveMotions::default();
+        let value = Rc::new(Cell::new(Duration::ZERO));
+        let output = value.clone();
+        let duration = Duration::from_millis(200);
+        motions.start("test", duration, move |elapsed| output.set(elapsed), |_| {});
+        assert!(motions.active());
+        assert_eq!(value.get(), Duration::ZERO);
+        assert_eq!(motions.finish().len(), 1);
+        assert_eq!(value.get(), duration);
+        assert!(!motions.active());
+        assert!(motions.finish().is_empty());
+    }
+
 }

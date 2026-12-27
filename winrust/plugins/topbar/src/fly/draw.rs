@@ -96,10 +96,9 @@ pub(super) unsafe fn fill_outline_alpha(dc: HDC, rc: RECT, fill_argb: u32, strok
     GdipDeleteGraphics(g);
 }
 
-// The open panel's picture and fonts, kept between its frames; released when it closes.
-thread_local! { static CANVAS: RefCell<crate::surface::Surface> = RefCell::default(); }
-
-pub(super) fn release_canvas() { CANVAS.take(); forget_moving(); }
+mod canvas;
+use canvas::CANVAS;
+pub(super) use canvas::{release_canvas, present_entry_frame};
 pub(super) unsafe fn paint(hw: HWND, k: Kind) {
     let _t = crate::liquid::Span::new("panel-frame");
     let mut ps: PAINTSTRUCT = zeroed();
@@ -180,7 +179,7 @@ pub(super) unsafe fn paint(hw: HWND, k: Kind) {
     panel_keys::ring(dc, k);
     drop(_pc);
     if glass {
-        crate::liquid::present(hw, dc, bits, cr.right, cr.bottom);
+        crate::liquid::present_with_alpha(hw, dc, bits, cr.right, cr.bottom, (OPEN_PROGRESS.get() * 255.0).round() as u8);
     } else {
         BitBlt(wdc, 0, 0, cr.right, cr.bottom, dc, 0, 0, SRCCOPY);
     }

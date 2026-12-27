@@ -212,12 +212,14 @@ pub(super) unsafe fn on_lbuttondown(hwnd: HWND, lp: LPARAM) -> LRESULT {
             Some(Act::SecCard(idx)) => {
                 if security::click_card(hwnd, idx) {
                     APP.with_borrow_mut(|a| { (a.scroll, a.hover, a.armed) = (0, None, None); });
+                    fx::FX.with_borrow_mut(|f| f.enter());
                     refresh_page(hwnd);
                 }
             }
             Some(Act::TopbarCard(idx)) => {
                 if topbar_opts::click_card(idx) {
                     APP.with_borrow_mut(|a| { (a.scroll, a.hover, a.armed) = (0, None, None); });
+                    fx::FX.with_borrow_mut(|f| f.enter());
                     refresh_page(hwnd);
                 }
             }

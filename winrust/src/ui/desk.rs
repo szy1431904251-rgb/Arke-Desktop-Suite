@@ -157,6 +157,7 @@ pub(crate) fn pulse() -> f32 {
 
 /// Position inside a repeating `ms` long cycle, 0..1.
 pub(crate) fn clock(ms: u128) -> f32 {
+    if !winrust_common::motion::enabled() { return 0.5; }
     (std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_millis()) % ms) as f32 / ms as f32
 }
 
