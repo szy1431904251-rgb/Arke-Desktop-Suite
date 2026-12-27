@@ -160,7 +160,7 @@ fn power_buttons_at_rest_keep_translucent_bar_background() {
             let f_glyph = bar_fonts()[2];
             let prev = SelectObject(dc, f_glyph);
             let keys = power_keys();
-            assert!(keys.len() >= 2, "expected restart and shutdown buttons");
+            assert!(!keys.is_empty() && !keys.contains(&POW_H) && !keys.contains(&POW_S), "expected restart without hibernate or shutdown");
             let alpha = 128u8;
             let mut l = layout(1920);
             l.power = (16, 16 + keys.len() as i32 * sc(32));
