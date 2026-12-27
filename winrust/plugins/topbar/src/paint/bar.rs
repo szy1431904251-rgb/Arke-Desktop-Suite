@@ -13,31 +13,36 @@ pub(crate) unsafe fn paint(hwnd: HWND) {
     GetClientRect(hwnd, &mut cr);
     let h = cr.bottom;
     if cr.right <= 0 || h <= 0 { EndPaint(hwnd, &ps); return; }
-    let alpha = bar_alpha();
-    let per_pixel = alpha < 255;
+    let bento = bento::active();
+    let alpha = if bento { bento::capsule_alpha(bar_alpha()) } else { bar_alpha() };
+    let per_pixel = bento || alpha < 255;
     let dib = style().glass() || per_pixel || crate::dim::enabled();
     let previous = FRAME.get().bmp;
     let (dc, bits) = FRAME.with(|slot| frame_buffer(slot, wdc, cr.right, h, dib));
     if dc.is_null() { EndPaint(hwnd, &ps); return; }
     // Keep the other pixels and the animation timers from the last full frame.
-    if previous == FRAME.get().bmp && !vert() && layer_matches(hwnd, style().glass() || per_pixel) && super::strip::repaint(hwnd, wdc, dc, bits, cr, ps.rcPaint, alpha) { EndPaint(hwnd, &ps); return; }
+    if !bento && previous == FRAME.get().bmp && !vert() && layer_matches(hwnd, style().glass() || per_pixel) && super::strip::repaint(hwnd, wdc, dc, bits, cr, ps.rcPaint, alpha) { EndPaint(hwnd, &ps); return; }
     BUSY.set(false); super::strip::note_frame(cr, alpha);
     if style().glass() && !bits.is_null() {
         std::slice::from_raw_parts_mut(bits, (cr.right * h) as usize).fill(0);
     }
     let _frame = style().glass().then(|| liquid::frame(dc, bits, cr.right, h));
+    let bento_layout = bento.then(|| layout(cr.right));
     if style().glass() {
         let _b = liquid::Span::new("  bar-base");
         // the glass is made for where the bar stands, also while it slides in or out
         liquid::home(mac_dock().then(|| (bar_x_w().0, bar_top())));
         liquid::base(hwnd, bits, cr.right, h, mac::radius(h), liquid::Mat::Bar, true);
         liquid::home(None);
+    } else if let Some(ref bl) = bento_layout {
+        let inset = bar_btn_inset();
+        BG_SNAP.with(|s| bento::draw_backdrop(bits, cr.right, h, bl, inset, h - inset, alpha, &mut s.borrow_mut()));
     } else {
         // the background (gradient, facets, hairlines) is the same every frame: drawn once per size / style, then copied
         BitBlt(dc, 0, 0, cr.right, h, bg_layer(wdc, cr), 0, 0, SRCCOPY);
         if per_pixel { BG_SNAP.with(|s| background(bits, cr.right, h, &mut s.borrow_mut())); }
     }
-    let _pm = winrust_common::dwrite::premultiplied_scope(!style().glass() && alpha < 255);
+    let _pm = winrust_common::dwrite::premultiplied_scope(!style().glass() && (bento || alpha < 255));
     SetPropW(hwnd, wide("ArkeBarLight").as_ptr(), if style().light() { 2usize as _ } else { 1usize as _ });
     SetBkMode(dc, TRANSPARENT as i32);
     let [f_txt, f_small, f_glyph, f_bold] = bar_fonts();
@@ -59,7 +64,7 @@ pub(crate) unsafe fn paint(hwnd: HWND) {
         break 'horiz;
     }
     winrust_common::dwrite::begin_text_frame(dc, cr.right, h); // the dock and the vertical bar see to their own
-    let l = layout(cr.right);
+    let l = bento_layout.unwrap_or_else(|| layout(cr.right));
     let fg = GetForegroundWindow();
     let inset = bar_btn_inset();
     let (top, bot) = (inset, h - inset);
@@ -158,8 +163,10 @@ pub(crate) unsafe fn paint(hwnd: HWND) {
         }
     });
 
-    // a hairline between the app buttons and the tray side
-    fill(dc, RECT { left: l.apps.0 - sc(5), top: mid - sc(9), right: l.apps.0 - sc(5) + 1, bottom: mid + sc(9) }, pal().line, 0);
+    // a hairline between the app buttons and the tray side (Bento uses a transparent gap between capsules)
+    if !bento {
+        fill(dc, RECT { left: l.apps.0 - sc(5), top: mid - sc(9), right: l.apps.0 - sc(5) + 1, bottom: mid + sc(9) }, pal().line, 0);
+    }
 
     if win98 { // the notification area is one sunken field
         fill(dc, RECT { left: l.apps.0 - sc(2), top, right: l.clock.1, bottom: bot }, mix(pal().bg, 0, 0.06), rad);
@@ -267,6 +274,8 @@ pub(crate) unsafe fn paint(hwnd: HWND) {
 
     if style().glass() {
         liquid::present(hwnd, dc, bits, cr.right, h);
+    } else if bento {
+        BG_SNAP.with(|s| bento::present(hwnd, dc, bits, s.borrow().as_slice(), cr, crate::dim::amount(hwnd)));
     } else if per_pixel {
         BG_SNAP.with(|s| present(hwnd, wdc, dc, bits, s.borrow().as_slice(), cr, alpha, per_pixel, crate::dim::amount(hwnd)));
     } else {

@@ -5,19 +5,19 @@ fn power_off_marker() -> PathBuf {
 
 /// Whether the taskbar power pill includes Hibernate: Windows must support hibernation
 /// and `Opt::NoBarHibernate` must be 0 (default = shown).
+#[cfg_attr(not(test), allow(dead_code))]
 pub(crate) fn show_pill_hibernate(can_hibernate: bool, hide_opt: u32) -> bool {
     can_hibernate && hide_opt == 0
 }
 
 /// The buttons of the pill; none when switched off in the bar's settings (#208), and the pill takes no room then.
-/// The Windows 7 style shows only the touch keyboard here: Restart and Shut down live in Start's shut-down button.
+/// Restart, Hibernate, and Shut down are omitted from the bar and stay in the Start menu's power row.
+/// Only the touch keyboard button (`KEYB`) is shown here when enabled.
 pub(crate) fn power_keys() -> Vec<i32> {
     if win7() {
         return if opt(Opt::Keyboard) != 0 { vec![KEYB] } else { Vec::new() };
     }
-    static HIB: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    let show_hib = show_pill_hibernate(*HIB.get_or_init(winrust_common::power::can_hibernate), opt(Opt::NoBarHibernate));
-    pill_keys(opt(Opt::Keyboard) != 0, power_shown(), show_hib, opt(Opt::PowerOrder))
+    pill_keys(opt(Opt::Keyboard) != 0, false, false, opt(Opt::PowerOrder))
 }
 
 /// The pill's keys: `keyboard` adds the touch keyboard, `shown` the power buttons, `hibernate` the Hibernate button,

@@ -19,7 +19,7 @@ pub const fn rgb(r: u8, g: u8, b: u8) -> u32 {
 }
 
 /// In the order of `ALL`. Neutral, low-contrast surfaces and one restrained accent (the look of macOS / modern fintech apps).
-pub const PALS: [Pal; 14] = [
+pub const PALS: [Pal; 16] = [
     // normal: graphite with the Apple system blue
     Pal { bg: rgb(22, 22, 24), line: rgb(46, 46, 50), hover: rgb(36, 36, 40), active: rgb(44, 44, 49), accent: rgb(10, 132, 255), text: rgb(245, 245, 247), dim: rgb(142, 142, 147) },
     // terminal: green on black
@@ -48,6 +48,10 @@ pub const PALS: [Pal; 14] = [
     Pal { bg: rgb(253, 240, 245), line: rgb(243, 205, 220), hover: rgb(249, 226, 236), active: rgb(244, 212, 226), accent: rgb(214, 51, 121), text: rgb(58, 24, 40), dim: rgb(142, 92, 112) },
     // lagoon: deep sea green, a bright turquoise accent, foam-white text
     Pal { bg: rgb(6, 30, 34), line: rgb(24, 74, 80), hover: rgb(12, 48, 54), active: rgb(18, 62, 69), accent: rgb(45, 212, 191), text: rgb(226, 250, 247), dim: rgb(128, 176, 178) },
+    // bento: smoked charcoal-blue modular capsules with muted sage-green accent
+    Pal { bg: rgb(30, 35, 40), line: rgb(68, 76, 84), hover: rgb(44, 50, 57), active: rgb(52, 60, 68), accent: rgb(142, 174, 142), text: rgb(236, 240, 242), dim: rgb(148, 158, 166) },
+    // alabaster: soft warm-white frosted mica with refined slate-blue accent
+    Pal { bg: rgb(245, 246, 248), line: rgb(218, 223, 230), hover: rgb(233, 236, 241), active: rgb(223, 228, 235), accent: rgb(78, 108, 140), text: rgb(30, 34, 40), dim: rgb(104, 112, 124) },
 ];
 
 /// Status colours shared by every style (Apple's dark-mode system green, yellow, red).

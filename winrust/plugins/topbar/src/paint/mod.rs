@@ -4,6 +4,7 @@
 use super::*;
 
 mod bar;
+mod bento;
 mod frosted;
 mod icons;
 mod logo;
