@@ -12,6 +12,14 @@ pub struct WindowsLooks {
 }
 
 impl WindowsLooks {
+    /// Built-in Follow Windows pair used on fresh installs to match Windows (and Argus Theme::System).
+    pub fn default_pair() -> Self {
+        Self {
+            light: Self::builtin_key(Style::Win11Light),
+            dark: Self::builtin_key(Style::Win11Dark),
+        }
+    }
+
     /// Saved look names cannot contain tabs (the delimiter in themes.txt).
     pub fn builtin_key(style: Style) -> String {
         format!("\t{}", style.name())
@@ -32,6 +40,14 @@ impl WindowsLooks {
             }
         }
         result
+    }
+}
+
+fn effective_looks(windows_looks_file: Option<&str>, style_file: Option<&str>) -> WindowsLooks {
+    match windows_looks_file {
+        Some(text) => WindowsLooks::parse(text),
+        None if style_file.is_none() => WindowsLooks::default_pair(),
+        None => WindowsLooks::default(),
     }
 }
 
@@ -73,8 +89,10 @@ impl Selection {
 static STATE: LazyLock<Mutex<Selection>> = LazyLock::new(|| Mutex::new(Selection::read()));
 
 pub fn windows_looks() -> WindowsLooks {
-    let text = super::read_file("windows-looks.txt").unwrap_or_default();
-    WindowsLooks::parse(&text)
+    effective_looks(
+        super::read_file("windows-looks.txt").as_deref(),
+        super::read_file("style.txt").as_deref(),
+    )
 }
 
 fn find_pair(names: &WindowsLooks, themes: &[Theme]) -> Option<[Look; 2]> {
@@ -131,7 +149,7 @@ pub fn set_windows_looks(names: &WindowsLooks) -> io::Result<()> {
 }
 
 pub(super) fn clear() {
-    if windows_looks() != WindowsLooks::default() {
+    if super::read_file("windows-looks.txt").is_none() || windows_looks() != WindowsLooks::default() {
         let _ = save(&WindowsLooks::default());
     }
     *STATE.lock().unwrap() = Selection::default();
@@ -167,5 +185,16 @@ mod tests {
         assert_eq!(Selection { pair: Some(pair), light: false }.active().unwrap().opacity, 85);
         assert!(find_pair(&names, &themes[..1]).is_none());
         assert!(find_pair(&WindowsLooks::default(), &themes).is_none());
+    }
+
+    #[test]
+    fn fresh_install_follows_windows_while_manual_files_override() {
+        assert_eq!(effective_looks(None, None), WindowsLooks::default_pair());
+        assert_eq!(effective_looks(None, Some("normal")), WindowsLooks::default());
+        assert_eq!(effective_looks(Some("light=\ndark=\n"), None), WindowsLooks::default());
+        assert_eq!(
+            effective_looks(Some("light=Day\ndark=Night\n"), Some("normal")),
+            WindowsLooks { light: "Day".into(), dark: "Night".into() }
+        );
     }
 }

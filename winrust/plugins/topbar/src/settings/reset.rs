@@ -15,19 +15,20 @@ pub(super) unsafe fn reset_section(h: HWND, s: usize) {
     match s {
         0 => {
             st::Theme { name: String::new(), style: Style::Normal, colors: [u32::MAX; 7], opacity: 100 }.apply();
+            let _ = st::set_windows_looks(&st::WindowsLooks::default_pair());
             off!(Opt::PreviewGlass, Opt::DimIdle, Opt::DimStrength, Opt::DimDelay, Opt::FlatBar);
             relook(false);
             second::invalidate();
         }
         1 => {
             st::save_themes(&[]);
-            let _ = st::set_windows_looks(&Default::default());
+            let _ = st::set_windows_looks(&st::WindowsLooks::default_pair());
             relook(true);
         }
         2 => {
             st::reset_side();
             st::set_bar_size(1);
-            st::set_icon_size(60);
+            st::set_icon_size(100);
             st::set_autohide_mode(st::AutoHide::Off);
             st::set_floating(false);
             off!(Opt::HideDelay, Opt::HideSlide, Opt::FitContent, Opt::AppIconPx, Opt::NoIconContrast, Opt::IndicatorStyle, Opt::Attention, Opt::FontPct, Opt::FloatDock, Opt::DockSpace, Opt::Spacing, Opt::TrayIconPx, Opt::SystemIcons, Opt::NoChargeAnim, Opt::SideTitles, Opt::NavigationIconPx, Opt::StartLogo);

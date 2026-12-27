@@ -182,6 +182,34 @@ impl Geometry {
         }
     }
 
+    /// Reads the layout of a visible host bar (such as Arke topbar) that adopted the monitor window
+    /// and placed an invisible `TrayNotifyWnd` stand-in over its right-side system group.
+    pub(super) fn read_adopted(host: HWND, bar: [i32; 4], scale: f32) -> Self {
+        let vertical = bar[3] - bar[1] > bar[2] - bar[0];
+        let axis = usize::from(vertical);
+        let tray = unsafe { FindWindowExW(Some(host), None, w!("TrayNotifyWnd"), PCWSTR::null()) }
+            .ok()
+            .and_then(rect_of)
+            .filter(|rect| rect[axis] > bar[axis] && rect[axis] < bar[axis + 2]);
+        Self {
+            bar,
+            tray,
+            clock: None,
+            feeds: None,
+            next_band: None,
+            classic_buttons: None,
+            windows11: false,
+            centred: false,
+            widgets: false,
+            start: None,
+            leading: None,
+            scale,
+            content: None,
+            content_missing: false,
+            parts: None,
+        }
+    }
+
     /// The place the monitor takes on this taskbar: the one `chosen`, or
     /// the taskbar's usual one.
     pub(super) fn place(&self, chosen: Option<TaskbarPlace>) -> TaskbarPlace {
@@ -1453,5 +1481,33 @@ mod tests {
             ..g
         };
         assert_eq!(rooms(&unread, TaskbarPlace::Tray)[0].end, 2560 - 160);
+    }
+
+    #[test]
+    fn adopted_bar_defaults_to_tray_side_next_to_notify_area() {
+        let g = Geometry {
+            bar: [0, 1392, 2560, 1440],
+            tray: Some([2200, 1396, 2320, 1436]),
+            clock: None,
+            feeds: None,
+            next_band: None,
+            classic_buttons: None,
+            windows11: false,
+            centred: false,
+            widgets: false,
+            start: None,
+            leading: None,
+            scale: 1.25,
+            content: None,
+            content_missing: false,
+            parts: None,
+        };
+        assert_eq!(g.place(None), TaskbarPlace::Tray);
+        let room = rooms(&g, TaskbarPlace::Tray);
+        assert_eq!(room.len(), 1);
+        assert!(room[0].at_end);
+        // 4 logical px * 1.25 = 5 physical px gap left of TrayNotifyWnd (2200).
+        assert_eq!(room[0].end, 2195);
+        assert_eq!(room[0].at(200, 0), 1995);
     }
 }

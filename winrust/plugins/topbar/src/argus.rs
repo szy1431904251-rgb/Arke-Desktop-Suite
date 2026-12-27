@@ -24,6 +24,7 @@ thread_local! {
     static TRAY: Cell<HWND> = const { Cell::new(null_mut()) }; // the tray stand-in Argus measures from
     static TRAY_KEY: Cell<(i32, i32, i32, i32)> = const { Cell::new((0, 0, 0, 0)) }; // the rect it was placed at
     static SLOT_W: Cell<i32> = const { Cell::new(0) }; // the strip's width, latched at its widest so far
+    static SLOT_SIDE_TRAY: Cell<bool> = const { Cell::new(true) }; // true when Argus sits on the right/tray half
 }
 
 /// The class name of a window ("" when it has none).
@@ -82,7 +83,14 @@ pub(crate) unsafe fn poll(hwnd: HWND) {
     }
     HOME.set(home as isize);
     ARGUS.set(m as isize);
+    SLOT_SIDE_TRAY.set(true);
     make_tray(hwnd);
+    let mut cr: RECT = zeroed();
+    if GetClientRect(hwnd, &mut cr) != 0 && cr.right > 0 && cr.bottom > 0 {
+        let l = layout(cr.right);
+        let inset = bar_btn_inset();
+        place_tray(l.sys.0, l.sys.1, inset, cr.bottom - inset);
+    }
     sync_host();
     follow(hwnd, m);
 }
@@ -118,7 +126,7 @@ pub(crate) unsafe fn place_tray(sys0: i32, sys1: i32, top: i32, bot: i32) {
 /// The width the strip takes on the bar (0 without one, or on a side bar). Latched at its widest so far, the
 /// way the widgets' pills keep their size: a reading that gains a digit must not move the row on the bar.
 pub(crate) fn width() -> i32 {
-    if vert() || ARGUS.get() == 0 || second::lent() { // the one readings strip stands on the main bar
+    if vert() || ARGUS.get() == 0 || second::lent() || !SLOT_SIDE_TRAY.get() { // only reserve right-side room when hosted by the tray
         return 0;
     }
     SLOT_W.get() + sc(6)
@@ -126,10 +134,17 @@ pub(crate) fn width() -> i32 {
 
 /// The strip's width, as it is now (never smaller than what it has already taken this run).
 unsafe fn follow(hwnd: HWND, m: HWND) {
-    let mut r: RECT = zeroed();
-    if GetWindowRect(m, &mut r) != 0 && r.right > r.left && r.right - r.left > SLOT_W.get() {
-        SLOT_W.set(r.right - r.left);
-        InvalidateRect(hwnd, null(), 0);
+    let (mut br, mut mr): (RECT, RECT) = (zeroed(), zeroed());
+    let has_bar = GetWindowRect(hwnd, &mut br) != 0 && br.right > br.left;
+    if GetWindowRect(m, &mut mr) != 0 && mr.right > mr.left {
+        let on_tray = !has_bar || (mr.left + mr.right) / 2 >= (br.left + br.right) / 2;
+        if SLOT_SIDE_TRAY.replace(on_tray) != on_tray {
+            InvalidateRect(hwnd, null(), 0);
+        }
+        if on_tray && mr.right - mr.left > SLOT_W.get() {
+            SLOT_W.set(mr.right - mr.left);
+            InvalidateRect(hwnd, null(), 0);
+        }
     }
 }
 
@@ -139,6 +154,7 @@ pub(crate) unsafe fn release(hwnd: HWND) {
     if m.is_null() { return; }
     let home = HOME.replace(0) as HWND;
     SLOT_W.set(0);
+    SLOT_SIDE_TRAY.set(true);
     // Argus may already have reattached to a new taskbar. Leave its new parent alone.
     if GetParent(m) == hwnd && class_of(m) == MONITOR_CLASS && class_of(home) == "Shell_TrayWnd" {
         SetParent(m, home);

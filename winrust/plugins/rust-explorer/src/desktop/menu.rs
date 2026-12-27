@@ -1,6 +1,6 @@
 //! Desktop background right-click menu.
 use crate::*;
-use super::{bin_hidden, desktop_label_size, desktop_scale, icons_hidden, set_desktop_label_size, set_desktop_scale, set_icons_hidden, toggle_bin_hidden, desktop_menu_theme, DESKTOP_SIZES, LABEL_SIZES};
+use super::{bin_hidden, pc_hidden, desktop_label_size, desktop_scale, icons_hidden, set_desktop_label_size, set_desktop_scale, set_icons_hidden, toggle_bin_hidden, toggle_pc_hidden, desktop_menu_theme, DESKTOP_SIZES, LABEL_SIZES};
 
 /// "Show the full Windows menu on right-click" replaces WinRust's background menu with Windows'
 /// on the desktop (#2584) and on right-clicked real folders (#2882); the 3-lines toolbar button
@@ -11,7 +11,7 @@ fn use_shell_bg(desktop: bool, full_menu: bool, from_right_click: bool, real_dir
 
 /// True when `dir` is a real filesystem directory (not This PC, search results, Recycle Bin, ZIP archive, or MTP device).
 fn is_real_folder_bg(dir: &Path, searching: bool) -> bool {
-    !searching && !this_pc(dir) && !is_bin(dir) && zipx::split_zip(dir).is_none()
+    !searching && !this_pc(dir) && !is_bin(dir) && !is_pc_icon(dir) && zipx::split_zip(dir).is_none()
         && !sh::is_portable(&dir.to_path_buf()) && dir.is_absolute() && dir.is_dir()
 }
 
@@ -160,6 +160,7 @@ pub(crate) unsafe fn bg_menu(h: HWND, at: Option<POINT>) {
         menu::item(view, 69, "\u{E8CB}", t!("Динамическая автосортировка", "Dynamic auto-sort", zh: "动态自动排序", tw: "動態自動排序"), desk::autosort::enabled());
         let lbl = if icons_hidden() { t!("Показать значки рабочего стола", "Show desktop icons", ar: "إظهار رموز سطح المكتب", ja: "デスクトップ アイコンを表示", pt: "Mostrar ícones da área de trabalho", zh: "显示桌面图标", es: "Mostrar íconos del escritorio", de: "Desktopsymbole anzeigen", fr: "Afficher les icônes du bureau", tr: "Masaüstü simgelerini göster", tw: "顯示桌面圖示", uk: "Показувати значки робочого стола") } else { t!("Скрыть значки рабочего стола", "Hide desktop icons", ar: "إخفاء رموز سطح المكتب", ja: "デスクトップ アイコンを非表示", pt: "Ocultar ícones da área de trabalho", zh: "隐藏桌面图标", es: "Ocultar íconos del escritorio", de: "Desktopsymbole ausblenden", fr: "Masquer les icônes du bureau", tr: "Masaüstü simgelerini gizle", tw: "隱藏桌面圖示", uk: "Приховати значки робочого стола") };
         menu::item(view, 7, "\u{E7B3}", lbl, false);
+        menu::item(view, 70, "\u{E7F4}", t!("Показать «Этот компьютер»", "Show This PC", ar: "إظهار هذا الكمبيوتر", ja: "PC を表示", pt: "Mostrar Este Computador", zh: "显示此电脑", es: "Mostrar Este equipo", de: "Dieser PC anzeigen", fr: "Afficher Ce PC", tr: "Bu Bilgisayar'ı göster", tw: "顯示本機", ko: "내 PC 표시", uk: "Показати «Цей комп'ютер»"), !pc_hidden());
         menu::item(view, 45, "\u{E74D}", t!("Показать корзину", "Show Recycle Bin", ar: "إظهار سلة المحذوفات", ja: "ごみ箱を表示", pt: "Mostrar Lixeira", zh: "显示回收站", es: "Mostrar Papelera de reciclaje", de: "Papierkorb anzeigen", fr: "Afficher la Corbeille", tr: "Geri Dönüşüm Kutusu'nu göster", tw: "顯示資源回收筒", ko: "휴지통 표시", uk: "Показати Кошик"), !bin_hidden());
         menu::item(view, 63, "\u{E74D}", ask_delete::label(), ask_delete::on());
         menu::item(view, viewmode::ICONS_ONLY, "\u{E8A5}", icons_only::label(), icons_only::on());
@@ -214,6 +215,7 @@ pub(crate) unsafe fn bg_menu(h: HWND, at: Option<POINT>) {
             }
             return;
         }
+        70 => toggle_pc_hidden(),
         45 => toggle_bin_hidden(), // the reload below adds or removes the Recycle Bin row (#1073)
         56 => { fences::create(h, Some(at)); return; } // a new fence next to the pointer
         _ if (viewmode::FIRST..=viewmode::CHECKS).contains(&(id as usize)) => return viewmode::pick(h, id as usize),

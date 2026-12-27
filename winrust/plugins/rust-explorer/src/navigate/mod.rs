@@ -132,6 +132,21 @@ pub(super) fn general_icon(name: &str, dir: bool) -> i32 {
 /// System image-list index. Extension-based (no disk access) except for files that carry their own icon.
 /// Can take long on a slow disk: the file list asks through rowicons.rs.
 pub(super) fn icon_of(p: &PathBuf, dir: bool) -> i32 {
+    if is_pc_icon(p) {
+        use windows::Win32::{System::Com::CoTaskMemFree, UI::Shell::{Common::ITEMIDLIST, SHParseDisplayName}};
+        use windows_sys::Win32::UI::Shell::{SHGFI_PIDL, SHGSI_SYSICONINDEX, SHSTOCKICONINFO, SIID_DESKTOPPC, SHGetStockIconInfo};
+        let (name, mut id) = (w(PC_CLSID), ptr::null_mut::<ITEMIDLIST>());
+        if unsafe { SHParseDisplayName(windows::core::PCWSTR(name.as_ptr()), None, &mut id, 0, None) }.is_ok() {
+            let mut fi: SHFILEINFOW = unsafe { std::mem::zeroed() };
+            let ok = unsafe { SHGetFileInfoW(id as *const u16, 0, &mut fi, size_of::<SHFILEINFOW>() as u32, SHGFI_PIDL | SHGFI_SYSICONINDEX | SHGFI_SMALLICON) };
+            unsafe { CoTaskMemFree(Some(id as *const _)) };
+            if ok != 0 { return fi.iIcon; }
+        }
+        let mut si: SHSTOCKICONINFO = unsafe { std::mem::zeroed() };
+        si.cbSize = size_of::<SHSTOCKICONINFO>() as u32;
+        unsafe { SHGetStockIconInfo(SIID_DESKTOPPC, SHGSI_SYSICONINDEX, &mut si) };
+        return si.iSysImageIndex;
+    }
     if is_bin(p) {
         use windows_sys::Win32::UI::Shell::{SHGSI_SYSICONINDEX, SHSTOCKICONINFO, SIID_RECYCLER, SIID_RECYCLERFULL, SHGetStockIconInfo};
         let mut si: SHSTOCKICONINFO = unsafe { std::mem::zeroed() };
@@ -215,6 +230,7 @@ pub(super) fn shown_name(name: &str, desktop: bool) -> String {
 /// The text of a row: the file name alone on the desktop and for search results (their rows carry whole paths), the
 /// row's own name otherwise.
 fn display_label(name: &str, desktop: bool, search: bool) -> String {
+    if desktop && name == PC_CLSID { return ui::pc_label().to_string(); }
     if desktop && name == BIN { return t!("Корзина", "Recycle Bin", ar: "سلة المحذوفات", ja: "ごみ箱", pt: "Lixeira", zh: "回收站", es: "Papelera de reciclaje", de: "Papierkorb", fr: "Corbeille", tr: "Geri Dönüşüm Kutusu", tw: "資源回收筒", ko: "휴지통", uk: "Кошик").to_string(); }
     // the file name of a `&str` path is a part of it, so `to_str` cannot fail: one copy, made after the extension is cut
     let shown = if desktop || search { std::path::Path::new(name).file_name().and_then(|n| n.to_str()).unwrap_or(name) } else { name };

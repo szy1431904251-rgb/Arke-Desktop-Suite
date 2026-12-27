@@ -117,7 +117,7 @@ pub(super) fn snapshot() -> Info {
             name: file,
             fields,
             icon: if *icon >= 0 { *icon } else { info_icon(&path, *is_dir) },
-            can_props: name != BIN && !in_zip() && !sh::is_portable(&dir),
+            can_props: name != BIN && name != PC_CLSID && !in_zip() && !sh::is_portable(&dir),
             pic,
             stamp: (*size, *time),
         };

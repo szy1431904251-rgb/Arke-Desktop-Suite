@@ -142,8 +142,20 @@ pub(crate) unsafe fn on_notify(h: HWND, lp: LPARAM) -> LRESULT {
                         desk::drag_start((p.x, p.y));
                         desk::drag_preview_begin(list);
                     }
-                    // Desktop drags draw their own snapped target preview; the OLE drag gets no separate floating image.
-                    let r = if is_desk { sh::drag(h, std::ptr::null_mut(), &paths) } else { sh::drag(h, list as _, &paths) };
+                    // Desktop drags supply a transparent ARGB preview with a subtle white outline.
+                    let r = if is_desk {
+                        let px = ui::sc(desk_metrics::desktop_metrics(desktop_scale()).0).clamp(32, 96);
+                        let sys_idx = {
+                            let first = put(list, LVM_GETNEXTITEM, usize::MAX, LVNI_SELECTED as isize);
+                            let idx = usize::try_from(first).ok().map(row_icon).unwrap_or(-1);
+                            if idx >= 0 { idx } else { icon_of(&paths[0], paths[0].is_dir()) }
+                        };
+                        let bmp = desk_icons::drag_preview_bitmap(&paths[0], sys_idx, px, paths.len() > 1)
+                            .map(|(b, w, h_px)| (b as *mut std::ffi::c_void, w, h_px));
+                        sh::drag_with_bitmap(h, &paths, bmp)
+                    } else {
+                        sh::drag(h, list as _, &paths)
+                    };
                     drag_log(&format!("drag finished: {r:?}"));
                     if desk() { desk::forget_if_cancelled(); }
                     // dropped on the desktop itself: the icons were moved (or went into a folder icon), no reload needed
@@ -161,7 +173,7 @@ pub(crate) unsafe fn on_notify(h: HWND, lp: LPARAM) -> LRESULT {
                 if showing_drives() { return 1; }
                 let idx = usize::try_from((*(lp as *const NMLVDISPINFOW)).item.iItem).ok();
                 let row = idx.and_then(|i| ST.with_borrow(|st| st.rows.get(i).map(|r| (r.hdr, r.dir, r.name.clone()))));
-                if row.as_ref().is_some_and(|(hdr, _, name)| *hdr || name == BIN) { return 1; } // a heading or the Recycle Bin cannot be renamed
+                if row.as_ref().is_some_and(|(hdr, _, name)| *hdr || name == BIN || name == PC_CLSID) { return 1; } // a heading, Recycle Bin or This PC cannot be renamed
                 let orig = row.as_ref().map(|r| r.2.clone());
                 EDITING.set(orig.clone().map(|name| (cur_dir(), name)));
                 let e = SendMessageW(list, LVM_GETEDITCONTROL, 0, 0) as HWND;

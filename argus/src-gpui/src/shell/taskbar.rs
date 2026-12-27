@@ -930,6 +930,31 @@ fn tucked_away(bar: HWND, rect: [i32; 4]) -> bool {
     rect[0] < whole.left || rect[1] < whole.top || rect[2] > whole.right || rect[3] > whole.bottom
 }
 
+/// Returns the visible non-Shell taskbar window (such as Arke topbar) that adopted the monitor child via `SetParent`.
+fn adopted_parent(window: Option<HWND>, host: HWND) -> Option<HWND> {
+    let window = window.filter(|w| alive(*w))?;
+    let parent = unsafe { GetParent(window) }.ok()?;
+    if parent == host || !alive(parent) || !unsafe { IsWindowVisible(parent) }.as_bool() {
+        return None;
+    }
+    let mut cls = [0u16; 64];
+    let len = unsafe { GetClassNameW(parent, &mut cls) }.max(0) as usize;
+    let name = String::from_utf16_lossy(&cls[..len]);
+    if name == "Shell_TrayWnd" || name == "Shell_SecondaryTrayWnd" {
+        return None;
+    }
+    Some(parent)
+}
+
+/// Reads the host bar's published light/dark flag (`ArkeBarLight`: 2 = light, 1 = dark).
+fn adopted_light(target: HWND) -> Option<bool> {
+    match unsafe { GetPropW(target, w!("ArkeBarLight")) }.0 as usize {
+        2 => Some(true),
+        1 => Some(false),
+        _ => None,
+    }
+}
+
 /// Lets the pointer through the monitor's window (`through`) while the
 /// taskbar is tucked away: on the strip it leaves at the display's edge, the
 /// window would take the pointer meant to bring the taskbar back. Its pixels
@@ -1676,7 +1701,9 @@ impl Worker {
     }
 
     fn refresh_on(&mut self, host: HWND, state: &State, now: Instant, locale_tag: &str) {
-        let Some(bar) = rect_of(host) else {
+        let adopted = adopted_parent(self.window, host);
+        let target = adopted.unwrap_or(host);
+        let Some(bar) = rect_of(target) else {
             return;
         };
         let (width, height) = (bar[2] - bar[0], bar[3] - bar[1]);
@@ -1686,7 +1713,14 @@ impl Worker {
         }
         // Down a vertical taskbar, the readings stack across its width.
         let vertical = height > width;
-        let scale = unsafe { GetDpiForWindow(host) }.max(96) as f32 / 96.;
+        let scale = unsafe { GetDpiForWindow(target) }.max(96) as f32 / 96.;
+        let want_light = adopted
+            .and_then(adopted_light)
+            .unwrap_or_else(super::taskbar_light);
+        if self.light != want_light {
+            self.light = want_light;
+            self.image.clear();
+        }
         let across = if vertical { width } else { height };
         let font = super::taskbar_draw::font_size(
             super::taskbar_draw::size_scale(across, scale) * state.look.size.factor(),
@@ -1709,9 +1743,14 @@ impl Worker {
             self.distinct_revisions = 0;
             self.reserve_dirty_until = None;
         }
-        let stand_in = self.host.as_ref().is_some_and(|host| host.stand_in);
-        let primary = self.host.as_ref().is_none_or(|host| host.primary);
-        let geometry = self.geometry(host, bar, scale, stand_in, primary);
+        let geometry = if adopted.is_some() {
+            self.parts.rest();
+            Geometry::read_adopted(target, bar, scale)
+        } else {
+            let stand_in = self.host.as_ref().is_some_and(|host| host.stand_in);
+            let primary = self.host.as_ref().is_none_or(|host| host.primary);
+            self.geometry(host, bar, scale, stand_in, primary)
+        };
         let Some(painter) = &self.painter else {
             return;
         };
@@ -1747,7 +1786,23 @@ impl Worker {
             _ => state.offsets,
         };
         let place = geometry.place(state.place);
-        let found = rooms(&geometry, place).into_iter().find_map(|room| {
+        let room_list = if adopted.is_some() && state.place == Some(TaskbarPlace::Start) {
+            let end = geometry
+                .tray
+                .map_or(bar[2] - bar[0] - (160.0 * scale).round() as i32, |r| {
+                    r[0] - bar[0] - (4.0 * scale).round() as i32
+                });
+            let start = (46.0 * scale).round() as i32;
+            vec![Room {
+                start,
+                end: end.max(start),
+                at_end: false,
+                narrows: false,
+            }]
+        } else {
+            rooms(&geometry, place)
+        };
+        let found = room_list.into_iter().find_map(|room| {
             let offset = pixels(offsets.of(room.side()));
             if room.narrows
                 && let Some(buttons) = geometry.classic_buttons
@@ -1822,10 +1877,10 @@ impl Worker {
                 .collect::<Vec<_>>();
             self.set_cut(&all);
             self.hide();
-            self.note_place(host, &geometry, place, None);
+            self.note_place(target, &geometry, place, None);
             return;
         };
-        self.note_place(host, &geometry, place, Some(at_end));
+        self.note_place(target, &geometry, place, Some(at_end));
         self.set_cut(&layout.cut);
         let Some(window) = self.attach(host) else {
             self.classic.restore();
@@ -1881,7 +1936,7 @@ impl Worker {
             None => (at, 0, layout.width, layout.height),
         };
         let placed = (x, y, width, height);
-        let on_top = unsafe { GetWindow(host, GW_CHILD) }.ok() == Some(window);
+        let on_top = unsafe { GetWindow(target, GW_CHILD) }.ok() == Some(window);
         let moved = self.band != band;
         self.band = band;
         let changed = layout != self.layout || self.image.is_empty() || moved;
@@ -1917,7 +1972,7 @@ impl Worker {
             }
             self.placed = Some(placed);
         }
-        pass_pointer(window, tucked_away(host, bar));
+        pass_pointer(window, tucked_away(target, bar));
         // Turning the cards on or off under the pointer changes nothing but
         // what lights up.
         let relit = self.lit() != *LIT.lock().unwrap();

@@ -19,6 +19,37 @@ pub fn drag(h: *mut c_void, list: *mut c_void, paths: &[PathBuf]) -> Result<()> 
     }
 }
 
+/// Starts an OLE drag of `paths` using a custom premultiplied ARGB `SHDRAGIMAGE` bitmap (takes ownership of `dib` on
+/// `InitializeFromBitmap` success and deletes it on failure).
+pub fn drag_with_bitmap(h: *mut c_void, paths: &[PathBuf], bmp: Option<(*mut c_void, i32, i32)>) -> Result<()> {
+    unsafe {
+        let hwnd = HWND(h);
+        let data = drag_data(hwnd, paths)?;
+        if let Some((dib, w, h_px)) = bmp.filter(|&(d, _, _)| !d.is_null()) {
+            let initialized = match CoCreateInstance::<_, IDragSourceHelper>(&CLSID_DragDropHelper, None, CLSCTX_INPROC_SERVER) {
+                Ok(helper) => {
+                    if let Ok(h2) = helper.cast::<IDragSourceHelper2>() {
+                        let _ = h2.SetFlags(1); // DSH_ALLOWDROPDESCRIPTIONTEXT
+                    }
+                    let shdi = SHDRAGIMAGE {
+                        sizeDragImage: SIZE { cx: w, cy: h_px },
+                        ptOffset: POINT { x: w / 2, y: h_px / 2 },
+                        hbmpDragImage: windows::Win32::Graphics::Gdi::HBITMAP(dib),
+                        crColorKey: COLORREF(0x00FF_00FF),
+                    };
+                    helper.InitializeFromBitmap(&shdi, &data).is_ok()
+                }
+                Err(_) => false,
+            };
+            if !initialized {
+                windows_sys::Win32::Graphics::Gdi::DeleteObject(dib);
+            }
+        }
+        SHDoDragDrop(Some(hwnd), &data, None, DROPEFFECT_COPY | DROPEFFECT_MOVE | DROPEFFECT_LINK)?;
+        Ok(())
+    }
+}
+
 pub(super) fn hdrop_paths(o: &IDataObject) -> Result<Vec<PathBuf>> {
     unsafe {
         let fmt = FORMATETC { cfFormat: CF_HDROP.0, ptd: std::ptr::null_mut(), dwAspect: DVASPECT_CONTENT.0, lindex: -1, tymed: TYMED_HGLOBAL.0 as u32 };

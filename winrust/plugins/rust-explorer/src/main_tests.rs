@@ -306,6 +306,7 @@ mod tests {
         assert_eq!(shown_name(r"C:\Users\Public\Desktop\Steam.lnk", true), "Steam");
         assert_eq!(shown_name("Notes.txt", true), "Notes.txt");
         assert_eq!(shown_name(super::BIN, true), "Корзина");
+        assert_eq!(shown_name(super::PC_CLSID, true), ui::pc_label());
         assert_eq!(shown_name(r"C:\x\Game.URL", true), "Game");
         assert_eq!(shown_name("Steam.lnk", false), "Steam.lnk");
         assert_eq!(shown_name("Game.URL", false), "Game.URL");

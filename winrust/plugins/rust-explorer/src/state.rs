@@ -71,6 +71,8 @@ pub(crate) static LABEL_OLD: std::sync::atomic::AtomicIsize = std::sync::atomic:
 
 /// The Recycle Bin's shell address: the name of its row on the desktop.
 pub(crate) const BIN: &str = "::{645FF040-5081-101B-9F08-00AA002F954E}";
+/// This PC's shell address: the name of its row on the desktop.
+pub(crate) const PC_CLSID: &str = "::{20D04FE0-3AEA-1069-A2D8-08002B30309D}";
 /// Whether the bin holds anything: 0 not known yet, 1 empty, 2 full. Asked off the UI thread (a big bin is slow to count).
 pub(crate) static BIN_FULL: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(0);
 thread_local! { pub(crate) static BIN_SHOWN: std::cell::Cell<u8> = const { std::cell::Cell::new(0) }; }
