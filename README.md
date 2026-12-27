@@ -70,3 +70,12 @@ powershell -ExecutionPolicy Bypass -File scripts\build-suite.ps1
 - **[Ray-lea/Argus](https://github.com/Ray-lea/Argus)**（`argus/`）— 保留原 `AGPL-3.0-or-later` 协议与第三方声明（见 `argus/LICENSE` 与 `argus/THIRD-PARTY-NOTICES.txt`）
 
 相对上游的定制改动已在上方「核心改动」及 Git 提交历史中列明。
+
+## 免责声明（Disclaimer）
+
+本项目为个人借助 **AI 编程助手** 协作完成的学习与定制作品，代码中融合了上述开源项目的源码及部分定制修改。
+
+如本仓库中任何内容（代码、图标、资源或文档）存在署名遗漏或涉嫌侵权，请通过以下方式联系作者，我会在核实后第一时间**删除相关内容或补全引用与署名**：
+
+- **联系邮箱**：`356269185+szy1431904251-rgb@users.noreply.github.com`
+- **GitHub Issue**：https://github.com/szy1431904251-rgb/Arke-Desktop-Suite/issues
