@@ -26,13 +26,21 @@ pub(in crate::fly::draw) unsafe fn paint_quick(dc: HDC, k: Kind, w: i32, h: i32,
                 fill(dc, RECT { left: full.left - sc(2), top: full.top + sc(4), right: full.right + sc(2), bottom: full.bottom + sc(8) }, mix(pal().bg, 0, if style().light() { 0.12 } else { 0.5 }), sc(20));
             }
             let on = states[i];
-            // the whole tile takes a hint of the accent when the switch is on, and its edge follows suit
-            let (base, rim) = if on { lit(card) } else { (card, edge(card)) };
-            panel(dc, full, base, rim, sc(20));
-            g(Act::Tile(i as u8), inset(full, 2), base, mix(base, pal().text, 0.05), sc(18));
-            // the round icon badge: lit in the accent when on
+            let bento = style() == Style::Bento;
+            // Bento uses full sage-green pill tiles when ON; other styles keep the tinted card + glowing badge.
+            let (base, rim) = if bento {
+                if on { (mix(pal().accent, pal().bg, 0.06), mix(pal().accent, pal().text, 0.20)) }
+                else { (mix(card, pal().text, 0.05), pal().line) }
+            } else if on { lit(card) } else { (card, edge(card)) };
+            let tile_rad = sc(if bento { 14 } else { 20 });
+            panel(dc, full, base, rim, tile_rad);
+            g(Act::Tile(i as u8), inset(full, 2), base, mix(base, pal().text, 0.06), (tile_rad - sc(2)).max(sc(8)));
+            // the round icon badge: lit in the accent when on (or subtle pill overlay in Bento)
             let badge = r(tl + 10, tt + 10, tl + 44, tt + 44);
-            fill(dc, badge, if on { pal().accent } else { mix(base, pal().text, 0.12) }, sc(34));
+            let badge_bg = if bento {
+                if on { mix(pal().accent, pal().text, 0.14) } else { mix(base, pal().text, 0.10) }
+            } else if on { pal().accent } else { mix(base, pal().text, 0.12) };
+            fill(dc, badge, badge_bg, sc(34));
             let ink = if on { on_accent() } else { pal().text };
             if !crate::status::themes::tile(dc, i, q, badge, ink) {
                 if i == 0 {
@@ -43,6 +51,7 @@ pub(in crate::fly::draw) unsafe fn paint_quick(dc: HDC, k: Kind, w: i32, h: i32,
                     text(dc, glyph, badge, ink, DT_CENTER);
                 }
             }
+            let corner_ink = if bento && on { mix(ink, base, 0.25) } else { mix(pal().text, base, 0.45) };
             if let Some(m) = more(i as u8) {
                 // the corner button is quiet until the pointer is on it
                 let mr = r(tl + 66, tt + 8, tl + 96, tt + 38);
@@ -50,20 +59,22 @@ pub(in crate::fly::draw) unsafe fn paint_quick(dc: HDC, k: Kind, w: i32, h: i32,
                     g(m, mr, base, mix(base, pal().text, 0.12), sc(28));
                 }
                 SelectObject(dc, f_gs);
-                crate::status::themes::control(dc, "\u{E76C}", mr, if over == Some(m) { pal().text } else { mix(pal().text, base, 0.45) }, DT_CENTER);
+                crate::status::themes::control(dc, "\u{E76C}", mr, if over == Some(m) { ink } else { corner_ink }, DT_CENTER);
             }
             if let Some((qr, qa)) = vpn_quit_rect(i as u8).filter(|_| lifted != Some(i)) {
                 if over == Some(qa) {
                     g(qa, qr, base, mix(base, pal().text, 0.12), sc(22));
                 }
                 SelectObject(dc, f_gs);
-                crate::status::themes::control(dc, "\u{E711}", qr, if over == Some(qa) { pal().text } else { mix(pal().text, base, 0.45) }, DT_CENTER);
+                crate::status::themes::control(dc, "\u{E711}", qr, if over == Some(qa) { ink } else { corner_ink }, DT_CENTER);
             }
+            let label_ink = if bento && on { ink } else { pal().text };
+            let sub_ink = if bento && on { mix(ink, base, 0.18) } else { pal().dim };
             SelectObject(dc, f_semi);
-            text(dc, label.as_str(), r(tl + 12, tt + 47, tl + 100, tt + 63), pal().text, DT_LEFT);
+            text(dc, label.as_str(), r(tl + 12, tt + 47, tl + 100, tt + 63), label_ink, DT_LEFT);
             if !sub.is_empty() {
                 SelectObject(dc, f_tiny);
-                text(dc, sub, r(tl + 12, tt + 62, tl + 100, tt + 76), pal().dim, DT_LEFT);
+                text(dc, sub, r(tl + 12, tt + 62, tl + 100, tt + 76), sub_ink, DT_LEFT);
             }
         }
         // sliders sit together on one card

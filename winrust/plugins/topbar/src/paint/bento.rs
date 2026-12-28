@@ -9,9 +9,9 @@ pub(super) fn active() -> bool {
     style() == Style::Bento && !vert()
 }
 
-/// Smoked capsule opacity: caps at ~91% so capsules keep a delicate translucent look by default.
+/// Smoked capsule opacity: caps at ~88% so capsules keep a soft translucent look matching the preview.
 pub(super) fn capsule_alpha(base: u8) -> u8 {
-    base.min(232).max(1)
+    base.min(224).max(1)
 }
 
 /// Merges padded non-empty `[x0, x1)` spans within `0..=width`, combining neighbors closer than `min_gap`.
@@ -52,24 +52,27 @@ pub(super) fn capsules(l: &Layout, width: i32) -> Vec<(i32, i32)> {
         }
     };
 
-    if sl && !l.btn_x.is_empty() && !l.btn_w.is_empty() {
-        extend(&mut left, l.btn_x[0], l.btn_x[0] + l.btn_w[0]);
+    if sl && primary_n() > 0 {
+        extend(&mut left, l.btn_pos(0), l.btn_pos(0) + l.btn_width(0));
     }
     if gear {
         extend(&mut left, l.gear_x, l.gear_x + sc(GEAR_X.1));
     }
 
     let mut center: Option<(i32, i32)> = None;
-    if l.lead > 0 && !sl {
+    if l.lead > 0 {
         let lead_end = l.x0 + l.lead * (l.bw + l.gap) - l.gap;
-        extend(&mut center, l.x0, lead_end);
-    } else if l.lead > 0 && sl {
-        let lead_end = l.x0 + l.lead * (l.bw + l.gap) - l.gap;
-        extend(&mut left, l.x0, lead_end);
+        if sl {
+            extend(&mut left, l.x0, lead_end);
+        } else {
+            extend(&mut center, l.x0, lead_end);
+        }
     }
     let start_idx = usize::from(sl);
-    for i in start_idx..l.btn_x.len().min(l.btn_w.len()) {
-        extend(&mut center, l.btn_x[i], l.btn_x[i] + l.btn_w[i]);
+    for i in start_idx..primary_n() {
+        let x = l.btn_pos(i as i32);
+        let bw = l.btn_width(i as i32);
+        extend(&mut center, x, x + bw);
     }
 
     let mut right: Option<(i32, i32)> = None;
@@ -77,7 +80,7 @@ pub(super) fn capsules(l: &Layout, width: i32) -> Vec<(i32, i32)> {
     let r_end = l.clock.1.max(l.power.1).max(l.sys.1).max(l.wid.1).max(l.apps.1);
     extend(&mut right, r_start, r_end);
 
-    capsule_spans([left, center, right], sc(8), sc(8), width)
+    capsule_spans([left, center, right], sc(12), sc(10), width)
 }
 
 /// Signed distance to a rounded rectangle: negative inside, 0 on outer edge, positive outside.
@@ -115,12 +118,12 @@ pub(super) unsafe fn draw_backdrop(bits: *mut u32, w: i32, h: i32, l: &Layout, t
     let p = pal();
     let (br, bg, bb) = rgb_bytes(p.bg);
     let (lr, lg, lb) = rgb_bytes(p.line);
-    let (tr, tg, tb) = rgb_bytes(mix(p.line, p.text, 0.22)); // delicate top rim highlight
-    let rad = sc(14) as f32;
+    let (tr, tg, tb) = rgb_bytes(mix(p.line, p.text, 0.28)); // crisp subtle top rim highlight
+    let rad = sc(16) as f32;
     let spans = capsules(l, w);
-    let t = (top - sc(1)).max(0) as f32;
-    let b = (bot + sc(1)).min(h) as f32;
-    let border_w = (1.1 * SCALE.get()).max(1.0);
+    let t = (top - sc(2)).max(0) as f32;
+    let b = (bot + sc(2)).min(h) as f32;
+    let border_w = (1.2 * SCALE.get()).max(1.0);
 
     for (cl, cr) in spans {
         let x0 = cl.max(0);
@@ -131,9 +134,9 @@ pub(super) unsafe fn draw_backdrop(bits: *mut u32, w: i32, h: i32, l: &Layout, t
             let py = y as f32 + 0.5;
             // Top rim gets a subtle specular tint like the Bento Capsules mockup.
             let rim_k = (1.0 - (py - t) / (b - t).max(1.0)).clamp(0.0, 1.0);
-            let er = lr as f32 + (tr as f32 - lr as f32) * rim_k * 0.65;
-            let eg = lg as f32 + (tg as f32 - lg as f32) * rim_k * 0.65;
-            let eb = lb as f32 + (tb as f32 - lb as f32) * rim_k * 0.65;
+            let er = lr as f32 + (tr as f32 - lr as f32) * rim_k * 0.7;
+            let eg = lg as f32 + (tg as f32 - lg as f32) * rim_k * 0.7;
+            let eb = lb as f32 + (tb as f32 - lb as f32) * rim_k * 0.7;
             let row = (y * w) as usize;
             for x in x0..x1 {
                 let d = rounded_rect_sdf(x as f32 + 0.5, py, cl as f32, t, cr as f32, b, rad);
@@ -175,6 +178,9 @@ pub(super) unsafe fn present(hwnd: HWND, dc: HDC, bits: *mut u32, snap: &[u32], 
     if dim_amount > 0 {
         crate::dim::darken_pixels(px, dim_amount);
     }
+    if !super::surface::layer_matches(hwnd, true) {
+        super::surface::layer(hwnd, true);
+    }
     let (size, from) = (SIZE { cx: cr.right, cy: cr.bottom }, POINT { x: 0, y: 0 });
     let blend = BLENDFUNCTION {
         BlendOp: AC_SRC_OVER as u8,
@@ -189,9 +195,7 @@ pub(super) unsafe fn present(hwnd: HWND, dc: HDC, bits: *mut u32, snap: &[u32], 
     if !super::surface::should_reset_layered_on_ulw_err(GetLastError()) {
         return false;
     }
-    let ex = GetWindowLongPtrW(hwnd, GWL_EXSTYLE);
-    SetWindowLongPtrW(hwnd, GWL_EXSTYLE, ex & !(WS_EX_LAYERED as isize));
-    SetWindowLongPtrW(hwnd, GWL_EXSTYLE, ex | WS_EX_LAYERED as isize);
+    super::surface::layer(hwnd, true);
     ulw()
 }
 
